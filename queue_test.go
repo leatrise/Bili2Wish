@@ -4,9 +4,94 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestSyncQueuePausesInFlightPageAndResumesIt(t *testing.T) {
+	requests := make(chan string, 8)
+	canceled := make(chan struct{})
+	var pageTwoAttempts atomic.Int32
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/x/web-interface/nav" {
+			requests <- "nav"
+			fmt.Fprint(w, `{"code":-101,"data":{"wbi_img":{"img_url":"https://example.test/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://example.test/4932caff0ff746eab6f01bf08b70ac45.png"}}}`)
+			return
+		}
+		page := r.URL.Query().Get("pn")
+		requests <- page
+		if page == "2" && pageTwoAttempts.Add(1) == 1 {
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+			case <-t.Context().Done():
+			}
+			http.Error(w, "request canceled", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintf(w, `{"code":0,"data":{"list":{"vlist":[{"bvid":"BVpage%s"}]},"page":{"count":2}}}`, page)
+	})
+	bili := bilibiliClient{http: &http.Client{Transport: handlerTransport{upstream}}, base: "https://example.test"}
+	c, err := openCatalog(t.TempDir(), "123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := openSyncQueue(c, bili)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.db.Close()
+	checkRequest := func(want string) {
+		t.Helper()
+		select {
+		case got := <-requests:
+			if got != want {
+				t.Fatalf("expected request %q, got %q", want, got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("expected request %q", want)
+		}
+	}
+	if _, err := q.enqueue("123"); err != nil {
+		t.Fatal(err)
+	}
+	checkRequest("nav")
+	checkRequest("1")
+	checkRequest("2")
+	if state, err := q.setPaused(true); err != nil || !state.Paused || state.Running {
+		t.Fatalf("could not pause active sync: %+v, %v", state, err)
+	}
+	defer func() {
+		if q.status().Paused {
+			_, _ = q.setPaused(false)
+		}
+	}()
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the in-flight page was not canceled")
+	}
+	if entry := c.status()[0]; entry.Status != "paused" || entry.Fetched != 1 || entry.Total != 2 {
+		t.Fatalf("paused job lost page progress: %+v", entry)
+	}
+	if _, err := q.enqueue("123"); !errors.Is(err, errSyncInProgress) {
+		t.Fatalf("paused job could be queued twice: %v", err)
+	}
+	select {
+	case request := <-requests:
+		t.Fatalf("sent %q while paused", request)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if _, err := q.setPaused(false); err != nil {
+		t.Fatal(err)
+	}
+	checkRequest("nav")
+	checkRequest("2")
+	if entry := awaitSync(t, c); entry.Status != "ready" || entry.Count != 2 {
+		t.Fatalf("resumed job did not finish: %+v", entry)
+	}
+}
 
 func TestSyncQueueRestoresPauseAndPendingJobs(t *testing.T) {
 	started := make(chan string, 2)

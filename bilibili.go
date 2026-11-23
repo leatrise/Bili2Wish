@@ -109,7 +109,7 @@ func (b bilibiliClient) get(ctx context.Context, endpoint, referer string, data 
 	return nil
 }
 
-func (b bilibiliClient) videos(ctx context.Context, uid string, progress func(int, int)) ([]video, error) {
+func (b bilibiliClient) signingKey(ctx context.Context) (string, error) {
 	var nav struct {
 		IsLogin bool `json:"isLogin"`
 		WBI     struct {
@@ -118,37 +118,53 @@ func (b bilibiliClient) videos(ctx context.Context, uid string, progress func(in
 		} `json:"wbi_img"`
 	}
 	if err := b.get(ctx, "/x/web-interface/nav", "", &nav); err != nil {
-		return nil, err
+		return "", err
 	}
 	if len(b.cookies) != 0 && !nav.IsLogin {
-		return nil, errBiliLogin
+		return "", errBiliLogin
 	}
-	key, err := wbiKey(nav.WBI.Image, nav.WBI.Sub)
-	if err != nil {
-		return nil, err
-	}
+	return wbiKey(nav.WBI.Image, nav.WBI.Sub)
+}
 
+func (b bilibiliClient) videos(run *syncRun, uid string, progress func(int, int)) ([]video, error) {
+	type pageResult struct {
+		List *struct {
+			Videos []video `json:"vlist"`
+		} `json:"list"`
+		Page *struct {
+			Count int `json:"count"`
+		} `json:"page"`
+	}
 	videos := []video{}
 	seen := map[string]bool{}
 	var total int
+	var key string
+	var keyContext context.Context
 	for page := 1; ; page++ {
 		params := url.Values{
 			"mid": {uid}, "pn": {strconv.Itoa(page)}, "ps": {strconv.Itoa(biliPageSize)}, "order": {"pubdate"},
 			"tid": {"0"}, "keyword": {""}, "platform": {"web"},
 			"web_location": {"333.1387"}, "order_avoided": {"true"},
 		}
-		query := signWBI(params, key, time.Now().Unix())
-		var result struct {
-			List *struct {
-				Videos []video `json:"vlist"`
-			} `json:"list"`
-			Page *struct {
-				Count int `json:"count"`
-			} `json:"page"`
-		}
+		var result pageResult
 		referer := "https://space.bilibili.com/" + uid
-		if err := b.get(ctx, "/x/space/wbi/arc/search?"+query, referer, &result); err != nil {
-			return nil, fmt.Errorf("第 %d 页：%w", page, err)
+		if err := run.step(func(ctx context.Context) error {
+			if keyContext != ctx {
+				var err error
+				key, err = b.signingKey(ctx)
+				if err != nil {
+					return fmt.Errorf("获取 B 站投稿签名: %w", err)
+				}
+				keyContext = ctx
+			}
+			query := signWBI(params, key, time.Now().Unix())
+			result = pageResult{}
+			if err := b.get(ctx, "/x/space/wbi/arc/search?"+query, referer, &result); err != nil {
+				return fmt.Errorf("第 %d 页：%w", page, err)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 		if result.List == nil || result.Page == nil || result.Page.Count < 0 {
 			return nil, fmt.Errorf("第 %d 页缺少有效投稿列表或总数", page)
@@ -179,12 +195,17 @@ func (b bilibiliClient) videos(ctx context.Context, uid string, progress func(in
 			return nil, fmt.Errorf("投稿列表不完整（收到 %d 条，上游报告 %d 条），请重新同步", len(videos), total)
 		}
 		delay := b.pageDelay + rand.N(2*b.pageJitter+1) - b.pageJitter
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if err := run.step(func(ctx context.Context) error {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+				return nil
+			}
+		}); err != nil {
+			return nil, err
 		}
 	}
 }

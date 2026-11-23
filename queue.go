@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -24,7 +26,12 @@ type syncQueue struct {
 	// The catalog lock protects the worker state and the creator statuses together.
 	paused  bool
 	pending []*creator
-	active  *creator
+	active  *syncJob
+}
+
+type syncJob struct {
+	entry *creator
+	run   *syncRun
 }
 
 var errSyncInProgress = errors.New("该 UP 主已在队列中或正在同步")
@@ -92,7 +99,7 @@ func (q *syncQueue) status() queueStatus {
 }
 
 func (q *syncQueue) statusLocked() queueStatus {
-	return queueStatus{Paused: q.paused, Pending: len(q.pending), Running: q.active != nil}
+	return queueStatus{Paused: q.paused, Pending: len(q.pending), Running: q.active != nil && !q.paused}
 }
 
 func (q *syncQueue) setPaused(paused bool) (queueStatus, error) {
@@ -100,6 +107,14 @@ func (q *syncQueue) setPaused(paused bool) (queueStatus, error) {
 	defer q.catalog.mu.Unlock()
 	if _, err := q.db.Exec("UPDATE sync_queue_settings SET paused = ? WHERE id = 1", paused); err != nil {
 		return queueStatus{}, err
+	}
+	if q.active != nil && paused != q.paused {
+		q.active.run.setPaused(paused)
+		if paused {
+			q.active.entry.Status = "paused"
+		} else {
+			q.active.entry.Status = "running"
+		}
 	}
 	q.paused = paused
 	q.dispatchLocked()
@@ -113,7 +128,7 @@ func (q *syncQueue) enqueue(uid string) (string, error) {
 	if entry == nil {
 		return "", os.ErrNotExist
 	}
-	if entry.Status == "queued" || entry.Status == "running" {
+	if entry.Status == "queued" || (q.active != nil && q.active.entry == entry) {
 		return "", errSyncInProgress
 	}
 	if _, err := q.db.Exec("INSERT OR REPLACE INTO sync_queue_jobs (uid) VALUES (?)", uid); err != nil {
@@ -132,15 +147,18 @@ func (q *syncQueue) dispatchLocked() {
 	entry := q.pending[0]
 	q.pending[0] = nil
 	q.pending = q.pending[1:]
-	q.active = entry
+	job := &syncJob{entry: entry, run: newSyncRun(context.Background(), 15*time.Minute)}
+	q.active = job
 	entry.Status = "running"
-	go q.run(entry)
+	go q.run(job)
 }
 
-func (q *syncQueue) run(entry *creator) {
-	saved, err := q.catalog.sync(entry, q.bili)
+func (q *syncQueue) run(job *syncJob) {
+	entry := job.entry
+	saved, err := q.catalog.sync(entry, q.bili, job.run)
 	q.catalog.mu.Lock()
 	defer q.catalog.mu.Unlock()
+	job.run.close()
 	if err == nil {
 		entry.apply(saved)
 	}

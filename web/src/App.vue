@@ -17,7 +17,8 @@ const search = ref('')
 const query = ref('')
 const listing = ref({ items: [], page: 1, pages: 1, count: 0 })
 const creator = computed(() => creators.value.find((entry) => entry.uid === uid.value))
-const statusLabel = { idle: '待同步', queued: '排队中', running: '同步中', ready: '已同步', error: '同步失败' }
+const statusLabel = { idle: '待同步', queued: '排队中', running: '同步中', paused: '同步已暂停', ready: '已同步', error: '同步失败' }
+const syncButtonLabel = { queued: '已加入队列', running: '正在同步', paused: '同步已暂停' }
 
 const dialog = ref(null)
 const selected = ref(null)
@@ -219,18 +220,18 @@ onUnmounted(() => {
             {{ creator.count.toLocaleString() }} 个视频<span v-if="creator.syncedAt"> · 更新于 {{ dateTime.format(new Date(creator.syncedAt)) }}</span>
           </p>
         </div>
-        <button v-if="creator" class="primary" :disabled="syncStarting || connection !== 'ready' || creator.status === 'running' || creator.status === 'queued'" @click="syncCreator">
-          <span aria-hidden="true">↻</span> {{ creator.status === 'running' ? '正在同步' : creator.status === 'queued' ? '已加入队列' : '同步投稿' }}
+        <button v-if="creator" class="primary" :disabled="syncStarting || connection !== 'ready' || Boolean(syncButtonLabel[creator.status])" @click="syncCreator">
+          <span aria-hidden="true">↻</span> {{ syncButtonLabel[creator.status] ?? '同步投稿' }}
         </button>
       </div>
 
       <p v-if="connectionError" class="notice error" role="alert">连接后端失败。{{ connectionError }}</p>
       <p v-if="queueError" class="notice error" role="alert">{{ queueError }}</p>
-      <p v-if="queue?.paused && queue.running" class="notice">队列已暂停，当前同步会继续完成。</p>
       <p v-if="syncError || creator?.error" class="notice error" role="alert">{{ syncError || creator.error }}</p>
-      <div v-if="creator?.status === 'running'" class="notice progress" role="status">
-        <span>{{ creator.total ? `已读取 ${creator.fetched} / ${creator.total} 个视频` : '正在读取投稿列表…' }}</span>
-        <progress :value="creator.total ? creator.fetched : null" :max="creator.total || 1" />
+      <div v-if="creator?.status === 'running' || creator?.status === 'paused'" class="notice progress" role="status">
+        <span v-if="creator.status === 'paused'">同步已暂停<span v-if="creator.total"> · 已读取 {{ creator.fetched }} / {{ creator.total }} 个视频</span></span>
+        <span v-else>{{ creator.total ? `已读取 ${creator.fetched} / ${creator.total} 个视频` : '正在读取投稿列表…' }}</span>
+        <progress :value="creator.total || creator.status === 'paused' ? creator.fetched : null" :max="creator.total || 1" />
       </div>
 
       <div v-if="connection === 'connecting' && !creator" class="empty" role="status">正在连接后端…</div>

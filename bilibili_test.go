@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 )
 
 func TestBilibiliSyncWithSession(t *testing.T) {
@@ -42,7 +43,9 @@ func TestBilibiliSyncWithSession(t *testing.T) {
 					t.Fatalf("unexpected request path %s", r.URL.Path)
 				}
 			})}
-			items, err := bili.videos(t.Context(), "123", func(int, int) {})
+			run := newSyncRun(t.Context(), time.Minute)
+			defer run.close()
+			items, err := bili.videos(run, "123", func(int, int) {})
 			if tc.isLogin {
 				if err != nil || len(items) != 1 || requests != 2 {
 					t.Fatalf("signed-in sync returned %d items after %d requests: %v", len(items), requests, err)

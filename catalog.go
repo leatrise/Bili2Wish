@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,10 +96,8 @@ func (c *catalog) save(uid string, saved snapshot) error {
 	return os.Rename(file.Name(), c.snapshotPath(uid))
 }
 
-func (c *catalog) sync(entry *creator, bili bilibiliClient) (snapshot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
-	videos, err := bili.videos(ctx, entry.UID, func(fetched, total int) {
+func (c *catalog) sync(entry *creator, bili bilibiliClient, run *syncRun) (snapshot, error) {
+	videos, err := bili.videos(run, entry.UID, func(fetched, total int) {
 		c.mu.Lock()
 		entry.Fetched, entry.Total = fetched, total
 		c.mu.Unlock()
