@@ -126,6 +126,7 @@ func (a app) setQueuePaused(w http.ResponseWriter, r *http.Request) {
 func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]videoRow, bool) {
 	uid := r.PathValue("uid")
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	grouped := query != "" || r.URL.Query().Get("grouped") == "1"
 	c := a.catalog
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -136,7 +137,7 @@ func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]videoRow,
 	}
 	mainVideos := map[videoKey]video{}
 	memberCounts := map[videoKey]int{}
-	if query != "" && len(c.collections) != 0 {
+	if grouped && len(c.collections) != 0 {
 		for _, creator := range c.creators {
 			for _, item := range creator.videos {
 				key := videoKey{creator.UID, item.BVID}
@@ -160,21 +161,19 @@ func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]videoRow,
 		}
 		row.CollectionID = c.collections[key]
 		row.CollectionTitle = c.collectionTitles[row.CollectionID]
-		if query != "" {
-			main := mainVideos[key]
-			if !videoMatches(item, query) && !videoMatches(main, query) && !strings.Contains(strings.ToLower(row.CollectionTitle), query) {
+		main := mainVideos[key]
+		if query != "" && !videoMatches(item, query) && !videoMatches(main, query) && !strings.Contains(strings.ToLower(row.CollectionTitle), query) {
+			continue
+		}
+		if grouped && row.CollectionID != 0 {
+			if seen[row.CollectionID] {
 				continue
 			}
-			if row.CollectionID != 0 {
-				if seen[row.CollectionID] {
-					continue
-				}
-				seen[row.CollectionID] = true
-				row.CollectionSize = 1 + memberCounts[key]
-				if main.BVID != "" {
-					row.video, row.UID = main, key.UID
-					row.Status, row.MergedInto = "", nil
-				}
+			seen[row.CollectionID] = true
+			row.CollectionSize = 1 + memberCounts[key]
+			if main.BVID != "" {
+				row.video, row.UID = main, key.UID
+				row.Status, row.MergedInto = "", nil
 			}
 		}
 		rows = append(rows, row)

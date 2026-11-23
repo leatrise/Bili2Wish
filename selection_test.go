@@ -69,4 +69,12 @@ func TestSearchShowsCollectionOnceWithMainVideo(t *testing.T) {
 	if !slices.Equal(keys, []videoKey{mainKey, {"123", "BVother"}}) {
 		t.Fatalf("bulk selection does not match collapsed results: %+v", keys)
 	}
+	var browse struct {
+		Items []videoRow
+		Count int
+	}
+	request("videos?grouped=1", &browse)
+	if browse.Count != 2 || len(browse.Items) != 2 || browse.Items[0].CollectionSize != 3 || browse.Items[0].BVID != mainKey.BVID {
+		t.Fatalf("default grouped browse did not show the collection: %+v", browse)
+	}
 }

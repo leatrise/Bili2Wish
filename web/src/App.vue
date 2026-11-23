@@ -234,6 +234,7 @@ async function makeMainVideo(item) {
       body: JSON.stringify({ uid: item.uid || uid.value, bvid: item.bvid }),
     })
     await loadVideos(listing.value.page)
+    if (collectionDialog.value.open) await loadCollection(item.collectionId)
   } catch (error) {
     mainChangeError.value = error.message
   } finally {
@@ -241,17 +242,30 @@ async function makeMainVideo(item) {
   }
 }
 
-async function openCollection(item) {
+function openCollection(item) {
+  mainChangeError.value = ''
+  collectionDialog.value.showModal()
+  loadCollection(item.collectionId)
+}
+
+function openCover(event, item) {
+  if (item.collectionSize) {
+    event.preventDefault()
+    openCollection(item)
+  }
+}
+
+async function loadCollection(id) {
   collectionRequest?.abort()
   const controller = new AbortController()
   collectionRequest = controller
   openedCollection.value = null
   collectionError.value = ''
-  collectionDialog.value.showModal()
   try {
-    openedCollection.value = await request(`/video-collections/${item.collectionId}`, {
+    const collection = await request(`/video-collections/${id}`, {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     })
+    if (!controller.signal.aborted) openedCollection.value = collection
   } catch (error) {
     if (!controller.signal.aborted) collectionError.value = error.message
   }
@@ -263,7 +277,7 @@ async function loadVideos(page) {
   listRequest = controller
   listLoading.value = true
   listError.value = ''
-  const params = new URLSearchParams({ page, q: query.value })
+  const params = new URLSearchParams({ page, q: query.value, grouped: '1' })
   try {
     const data = await request(`/creators/${uid.value}/videos?${params}`, {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
@@ -435,7 +449,7 @@ onUnmounted(() => {
         </div>
         <div v-else class="grid" :aria-busy="listLoading">
           <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }">
-            <a class="cover" :href="videoURL(item)" target="_blank" rel="noopener noreferrer" :aria-label="`在 B 站打开 ${item.title}`">
+            <a class="cover" :href="videoURL(item)" target="_blank" rel="noopener noreferrer" :aria-label="item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `在 B 站打开 ${item.title}`" @click="openCover($event, item)">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
               <small v-if="item.collectionSize">合集 · {{ item.collectionSize }} 个视频</small>
@@ -505,9 +519,14 @@ onUnmounted(() => {
       <p v-if="collectionError" class="notice error" role="alert">{{ collectionError }}</p>
       <ul v-else-if="openedCollection" class="collection-members">
         <li><a :href="videoURL(openedCollection.main)" target="_blank" rel="noopener noreferrer">{{ openedCollection.main.bvid }}</a> · 主视频</li>
-        <li v-for="member in openedCollection.members" :key="selectionKey(member)"><a :href="videoURL(member)" target="_blank" rel="noopener noreferrer">{{ member.bvid }}</a></li>
+        <li v-for="member in openedCollection.members" :key="selectionKey(member)">
+          <label v-if="multiSelect" class="muted"><input v-model="mergeSelection" type="checkbox" :value="selectionKey(member)" :aria-label="`选择 ${member.bvid} 以合并`" /> 选择</label>
+          <a :href="videoURL(member)" target="_blank" rel="noopener noreferrer">{{ member.bvid }}</a>
+          <button class="text-button" :disabled="changingMain" @click="makeMainVideo({ ...member, collectionId: openedCollection.id })">设为主视频</button>
+        </li>
       </ul>
       <p v-else class="muted" role="status">正在加载合集…</p>
+      <p v-if="mainChangeError" class="notice error" role="alert">{{ mainChangeError }}</p>
     </div>
   </dialog>
 
