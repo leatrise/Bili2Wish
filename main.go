@@ -161,6 +161,7 @@ func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 			key = target
 		}
 		row.CollectionID = a.catalog.collections[key]
+		row.CollectionTitle = a.catalog.collectionTitles[row.CollectionID]
 		items = append(items, row)
 	}
 	a.catalog.mu.RUnlock()

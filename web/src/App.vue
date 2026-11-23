@@ -27,6 +27,8 @@ const mergeSelection = ref([])
 const mergeDialog = ref(null)
 const targetUID = ref('')
 const targetBVID = ref('')
+const grouping = ref(false)
+const collectionTitle = ref('')
 const mergeError = ref('')
 const merging = ref(false)
 const changingMain = ref(false)
@@ -134,7 +136,9 @@ function selectCreator(nextUID) {
   loadVideos(1)
 }
 
-function openMerge() {
+function openMerge(groupSelected = false) {
+  grouping.value = groupSelected
+  collectionTitle.value = ''
   targetUID.value = uid.value
   targetBVID.value = ''
   mergeError.value = ''
@@ -145,13 +149,14 @@ async function mergeVideos() {
   merging.value = true
   mergeError.value = ''
   try {
+    const sources = mergeSelection.value.map((bvid) => ({ uid: uid.value, bvid }))
+    const body = grouping.value
+      ? { target: sources[0], sources: sources.slice(1), title: collectionTitle.value.trim() }
+      : { sources, target: { uid: targetUID.value, bvid: targetBVID.value.trim() } }
     await request('/videos/merge', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sources: mergeSelection.value.map((bvid) => ({ uid: uid.value, bvid })),
-        target: { uid: targetUID.value, bvid: targetBVID.value.trim() },
-      }),
+      body: JSON.stringify(body),
     })
     mergeSelection.value = []
     mergeDialog.value.close()
@@ -308,7 +313,8 @@ onUnmounted(() => {
           </p>
         </div>
         <div v-if="creator" class="heading-actions">
-          <button v-if="mergeSelection.length" class="secondary" @click="openMerge">合并所选（{{ mergeSelection.length }}）</button>
+          <button v-if="mergeSelection.length > 1" class="secondary" @click="openMerge(true)">编组（{{ mergeSelection.length }}）</button>
+          <button v-if="mergeSelection.length" class="secondary" @click="openMerge()">合并到已有视频</button>
           <button class="primary" :disabled="syncStarting || connection !== 'ready' || Boolean(syncButtonLabel[creator.status])" @click="syncCreator">
             <span aria-hidden="true">↻</span> {{ syncButtonLabel[creator.status] ?? '同步投稿' }}
           </button>
@@ -357,7 +363,7 @@ onUnmounted(() => {
               <a class="video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
               <span class="muted">{{ item.bvid }}</span>
               <div v-if="item.collectionId" class="muted">
-                <span>集合 #{{ item.collectionId }}</span>
+                <span>{{ item.collectionTitle || `集合 #${item.collectionId}` }}</span>
                 <span v-if="item.mergedInto"> · 已合并到 <a :href="videoURL(item.mergedInto)" target="_blank" rel="noopener noreferrer">{{ item.mergedInto.bvid }}</a></span>
                 <span v-else> · 主视频</span>
                 <div v-if="item.mergedInto"><button class="text-button" :disabled="changingMain" @click="makeMainVideo(item)">设为主视频</button></div>
@@ -382,17 +388,26 @@ onUnmounted(() => {
   <dialog ref="mergeDialog" aria-labelledby="merge-title" @cancel="merging && $event.preventDefault()">
     <div class="dialog-body">
       <div class="dialog-heading">
-        <h2 id="merge-title">合并 {{ mergeSelection.length }} 个所选视频</h2>
+        <h2 id="merge-title">{{ grouping ? '编组' : '合并' }} {{ mergeSelection.length }} 个所选视频</h2>
         <button type="button" class="secondary" :disabled="merging" @click="mergeDialog.close()">关闭</button>
       </div>
       <form class="merge-form" @submit.prevent="mergeVideos">
-        <label for="merge-uid">主视频所属 UP 主</label>
-        <select id="merge-uid" v-model="targetUID" required>
-          <option v-for="entry in creators" :key="entry.uid" :value="entry.uid">{{ label(entry) }}</option>
-        </select>
-        <label for="merge-bvid">主视频 BV 号</label>
-        <input id="merge-bvid" v-model="targetBVID" required />
-        <button class="primary" :disabled="merging || !targetBVID.trim()">{{ merging ? '正在合并…' : '确认合并' }}</button>
+        <template v-if="grouping">
+          <label for="collection-title">集合标题</label>
+          <input id="collection-title" v-model="collectionTitle" maxlength="200" required />
+          <p class="muted">第一条勾选的视频 {{ mergeSelection[0] }} 将作为主视频和封面来源。</p>
+        </template>
+        <template v-else>
+          <label for="merge-uid">主视频所属 UP 主</label>
+          <select id="merge-uid" v-model="targetUID" required>
+            <option v-for="entry in creators" :key="entry.uid" :value="entry.uid">{{ label(entry) }}</option>
+          </select>
+          <label for="merge-bvid">主视频 BV 号</label>
+          <input id="merge-bvid" v-model="targetBVID" required />
+        </template>
+        <button class="primary" :disabled="merging || !(grouping ? collectionTitle : targetBVID).trim()">
+          {{ merging ? '正在合并…' : grouping ? '确认编组' : '确认合并' }}
+        </button>
       </form>
       <p v-if="mergeError" class="notice error" role="alert">{{ mergeError }}</p>
     </div>

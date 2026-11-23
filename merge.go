@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
+	"unicode/utf8"
 )
 
 type videoKey struct {
@@ -16,9 +18,10 @@ type videoKey struct {
 
 type videoRow struct {
 	video
-	Status       string    `json:"status,omitempty"`
-	MergedInto   *videoKey `json:"mergedInto,omitempty"`
-	CollectionID int64     `json:"collectionId,omitempty"`
+	Status          string    `json:"status,omitempty"`
+	MergedInto      *videoKey `json:"mergedInto,omitempty"`
+	CollectionID    int64     `json:"collectionId,omitempty"`
+	CollectionTitle string    `json:"collectionTitle,omitempty"`
 }
 
 func (c *catalog) videoLinks() map[videoKey]videoKey {
@@ -62,11 +65,20 @@ func (a app) mergeVideos(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Sources []videoKey `json:"sources"`
 		Target  videoKey   `json:"target"`
+		Title   *string    `json:"title"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if json.NewDecoder(r.Body).Decode(&input) != nil || len(input.Sources) == 0 {
 		writeError(w, http.StatusBadRequest, "请选择要合并的视频和主视频")
 		return
+	}
+	var title string
+	if input.Title != nil {
+		title = strings.TrimSpace(*input.Title)
+		if title == "" || utf8.RuneCountInString(title) > 200 {
+			writeError(w, http.StatusBadRequest, "请输入集合标题，最多 200 个字符")
+			return
+		}
 	}
 	c := a.catalog
 	c.mu.Lock()
@@ -76,15 +88,24 @@ func (a app) mergeVideos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := input.Target
+	var previousMain videoKey
 	if root, merged := c.links[target]; merged {
-		target = root
-		if !c.hasVideoLocked(target) {
-			writeError(w, http.StatusNotFound, "该视频的主视频已不在目录中")
-			return
+		if input.Title != nil {
+			previousMain = root
+		} else {
+			target = root
+			if !c.hasVideoLocked(target) {
+				writeError(w, http.StatusNotFound, "该视频的主视频已不在目录中")
+				return
+			}
 		}
 	}
 	next := make(map[videoKey]videoKey, len(c.links)+len(input.Sources))
 	maps.Copy(next, c.links)
+	if previousMain != (videoKey{}) {
+		delete(next, target)
+		next[previousMain] = target
+	}
 	for _, source := range input.Sources {
 		if source == input.Target || source == target {
 			writeError(w, http.StatusBadRequest, "主视频不能同时作为合并来源")
@@ -101,6 +122,9 @@ func (a app) mergeVideos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := c.collectionIDsLocked(next)
+	if previousMain != (videoKey{}) {
+		ids[target] = c.collections[previousMain]
+	}
 	if ids[target] == 0 {
 		for _, source := range input.Sources {
 			if id := c.collections[source]; id != 0 {
@@ -109,7 +133,11 @@ func (a app) mergeVideos(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err := c.saveLinksLocked(a.queue.db, next, ids); err != nil {
+	var update *collectionTitleUpdate
+	if input.Title != nil {
+		update = &collectionTitleUpdate{main: target, title: title}
+	}
+	if err := c.saveLinksLocked(a.queue.db, next, ids, update); err != nil {
 		log.Printf("save merged videos: %v", err)
 		writeError(w, http.StatusInternalServerError, "无法保存视频合并关系")
 		return
@@ -117,5 +145,7 @@ func (a app) mergeVideos(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		MergedInto   videoKey `json:"mergedInto"`
 		CollectionID int64    `json:"collectionId"`
-	}{MergedInto: target, CollectionID: ids[target]})
+		Title        string   `json:"title"`
+		Cover        string   `json:"cover"`
+	}{MergedInto: target, CollectionID: ids[target], Title: c.collectionTitles[ids[target]], Cover: c.collectionCoverLocked(target)})
 }

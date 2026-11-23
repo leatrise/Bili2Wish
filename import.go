@@ -92,7 +92,7 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 		imported += len(items)
 	}
 	if next != nil {
-		if err := c.saveLinksLocked(a.queue.db, next, c.collectionIDsLocked(next)); err != nil {
+		if err := c.saveLinksLocked(a.queue.db, next, c.collectionIDsLocked(next), nil); err != nil {
 			log.Printf("import video merge links: %v", err)
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("已导入 %d 条视频，合并关系保存失败", imported))
 			return

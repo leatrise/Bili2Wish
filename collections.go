@@ -14,6 +14,13 @@ type videoCollection struct {
 	ID      int64      `json:"id"`
 	Main    videoKey   `json:"main"`
 	Members []videoKey `json:"members,omitempty"`
+	Title   string     `json:"title"`
+	Cover   string     `json:"cover"`
+}
+
+type collectionTitleUpdate struct {
+	main  videoKey
+	title string
 }
 
 func migrateCollections(db *sql.DB) error {
@@ -23,7 +30,7 @@ func migrateCollections(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS video_collections (
-		id INTEGER PRIMARY KEY AUTOINCREMENT, main_uid TEXT NOT NULL, main_bvid TEXT NOT NULL,
+		id INTEGER PRIMARY KEY AUTOINCREMENT, main_uid TEXT NOT NULL, main_bvid TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
 		UNIQUE (main_uid, main_bvid)
 	);
 	CREATE TABLE IF NOT EXISTS video_collection_members (
@@ -32,6 +39,15 @@ func migrateCollections(db *sql.DB) error {
 	);
 	CREATE INDEX IF NOT EXISTS video_collection_members_by_collection ON video_collection_members(collection_id);`); err != nil {
 		return err
+	}
+	var hasTitle bool
+	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_table_info('video_collections') WHERE name = 'title')").Scan(&hasTitle); err != nil {
+		return err
+	}
+	if !hasTitle {
+		if _, err := tx.Exec("ALTER TABLE video_collections ADD COLUMN title TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
 	}
 	var legacy bool
 	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'video_merges')").Scan(&legacy); err != nil {
@@ -54,7 +70,7 @@ func (c *catalog) loadLinks(db *sql.DB) error {
 	if err := migrateCollections(db); err != nil {
 		return err
 	}
-	rows, err := db.Query(`SELECT c.id, c.main_uid, c.main_bvid, m.uid, m.bvid
+	rows, err := db.Query(`SELECT c.id, c.main_uid, c.main_bvid, c.title, m.uid, m.bvid
 		FROM video_collections c LEFT JOIN video_collection_members m ON m.collection_id = c.id`)
 	if err != nil {
 		return err
@@ -62,14 +78,17 @@ func (c *catalog) loadLinks(db *sql.DB) error {
 	defer rows.Close()
 	c.links = map[videoKey]videoKey{}
 	c.collections = map[videoKey]int64{}
+	c.collectionTitles = map[int64]string{}
 	for rows.Next() {
 		var id int64
 		var main videoKey
+		var title string
 		var uid, bvid sql.NullString
-		if err := rows.Scan(&id, &main.UID, &main.BVID, &uid, &bvid); err != nil {
+		if err := rows.Scan(&id, &main.UID, &main.BVID, &title, &uid, &bvid); err != nil {
 			return err
 		}
 		c.collections[main] = id
+		c.collectionTitles[id] = title
 		if uid.Valid {
 			c.links[videoKey{uid.String, bvid.String}] = main
 		}
@@ -92,7 +111,7 @@ func (c *catalog) collectionIDsLocked(next map[videoKey]videoKey) map[videoKey]i
 	return ids
 }
 
-func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids map[videoKey]int64) error {
+func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids map[videoKey]int64, update *collectionTitleUpdate) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -136,6 +155,11 @@ func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids ma
 			}
 		}
 	}
+	if update != nil {
+		if _, err := tx.Exec("UPDATE video_collections SET title = ? WHERE id = ?", update.title, ids[update.main]); err != nil {
+			return err
+		}
+	}
 	for source, main := range next {
 		id := ids[main]
 		if c.collections[c.links[source]] != id {
@@ -149,7 +173,26 @@ func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids ma
 		return err
 	}
 	c.links, c.collections = next, ids
+	for id := range c.collectionTitles {
+		if !retained[id] {
+			delete(c.collectionTitles, id)
+		}
+	}
+	if update != nil {
+		c.collectionTitles[ids[update.main]] = update.title
+	}
 	return nil
+}
+
+func (c *catalog) collectionCoverLocked(main videoKey) string {
+	if entry := c.byUID[main.UID]; entry != nil {
+		for _, item := range entry.videos {
+			if item.BVID == main.BVID {
+				return item.Cover
+			}
+		}
+	}
+	return ""
 }
 
 func (a app) getVideoCollection(w http.ResponseWriter, r *http.Request) {
@@ -176,9 +219,10 @@ func (a app) readVideoCollection(id int64) (videoCollection, error) {
 	defer a.catalog.mu.RUnlock()
 	db := a.queue.db
 	result := videoCollection{ID: id}
-	if err := db.QueryRow("SELECT main_uid, main_bvid FROM video_collections WHERE id = ?", id).Scan(&result.Main.UID, &result.Main.BVID); err != nil {
+	if err := db.QueryRow("SELECT main_uid, main_bvid, title FROM video_collections WHERE id = ?", id).Scan(&result.Main.UID, &result.Main.BVID, &result.Title); err != nil {
 		return result, err
 	}
+	result.Cover = a.catalog.collectionCoverLocked(result.Main)
 	rows, err := db.Query("SELECT uid, bvid FROM video_collection_members WHERE collection_id = ? ORDER BY uid, bvid", id)
 	if err != nil {
 		return result, err
@@ -206,7 +250,7 @@ func (a app) setVideoCollectionMain(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.collections[target] == id {
-		writeJSON(w, http.StatusOK, videoCollection{ID: id, Main: target})
+		writeJSON(w, http.StatusOK, videoCollection{ID: id, Main: target, Title: c.collectionTitles[id], Cover: c.collectionCoverLocked(target)})
 		return
 	}
 	previous, member := c.links[target]
@@ -224,10 +268,10 @@ func (a app) setVideoCollectionMain(w http.ResponseWriter, r *http.Request) {
 	next[previous] = target
 	ids := c.collectionIDsLocked(next)
 	ids[target] = id
-	if err := c.saveLinksLocked(a.queue.db, next, ids); err != nil {
+	if err := c.saveLinksLocked(a.queue.db, next, ids, nil); err != nil {
 		log.Printf("change main video: %v", err)
 		writeError(w, http.StatusInternalServerError, "无法保存主视频")
 		return
 	}
-	writeJSON(w, http.StatusOK, videoCollection{ID: id, Main: target})
+	writeJSON(w, http.StatusOK, videoCollection{ID: id, Main: target, Title: c.collectionTitles[id], Cover: c.collectionCoverLocked(target)})
 }

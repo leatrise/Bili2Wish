@@ -27,7 +27,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	}
 	dir := t.TempDir()
 	a := open(dir)
-	a.catalog.byUID["123"].videos = []video{{BVID: "BVone"}, {BVID: "BVtwo"}, {BVID: "BVthree"}}
+	a.catalog.byUID["123"].videos = []video{{BVID: "BVone", Cover: "https://example.test/first"}, {BVID: "BVtwo"}, {BVID: "BVthree"}}
 	a.catalog.byUID["456"].videos = []video{{BVID: "BVmain"}}
 	for _, entry := range a.catalog.creators {
 		if err := a.catalog.save(entry.UID, snapshot{SyncedAt: time.Now(), Videos: entry.videos}); err != nil {
@@ -43,7 +43,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		}
 		return response.Body.String()
 	}
-	request(a, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVone"},{"uid":"123","bvid":"BVtwo"}],"target":{"uid":"123","bvid":"BVthree"}}`, 200)
+	request(a, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVone"},{"uid":"123","bvid":"BVtwo"}],"target":{"uid":"123","bvid":"BVthree"},"title":"首个集合"}`, 200)
 	id := a.catalog.collections[videoKey{"123", "BVthree"}]
 	request(a, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVthree"}],"target":{"uid":"456","bvid":"BVmain"}}`, 200)
 	if id == 0 || a.catalog.collections[videoKey{"456", "BVmain"}] != id {
@@ -73,15 +73,20 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	reopened := open(dir)
 	checkLinks(reopened)
 	collectionURL := "/api/video-collections/" + strconv.FormatInt(id, 10)
-	request(reopened, "PUT", collectionURL+"/main", `{"uid":"123","bvid":"BVone"}`, 200)
+	request(reopened, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVtwo"}],"target":{"uid":"123","bvid":"BVone"},"title":"第一条为主"}`, 200)
 	var collection videoCollection
 	body = request(reopened, "GET", collectionURL, "", 200)
 	if err := json.Unmarshal([]byte(body), &collection); err != nil || collection.ID != id ||
-		collection.Main != (videoKey{"123", "BVone"}) || len(collection.Members) != 3 {
+		collection.Main != (videoKey{"123", "BVone"}) || len(collection.Members) != 3 ||
+		collection.Title != "第一条为主" || collection.Cover != "https://example.test/first" {
 		t.Fatalf("unexpected collection after switching main: %s", body)
 	}
 	if reopened.catalog.videoLinks()[videoKey{"456", "BVmain"}] != collection.Main {
 		t.Fatal("former main did not become a member")
+	}
+	request(reopened, "PUT", collectionURL+"/main", `{"uid":"456","bvid":"BVmain"}`, 200)
+	if reopened.catalog.collectionTitles[id] != "第一条为主" {
+		t.Fatal("changing the main video lost the collection title")
 	}
 	imported := open(t.TempDir())
 	request(imported, "POST", "/api/videos/import", data, 200)
@@ -97,7 +102,9 @@ func TestMigrateLegacyVideoLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE video_merges (uid TEXT, bvid TEXT, target_uid TEXT, target_bvid TEXT);
+	if _, err := db.Exec(`CREATE TABLE video_collections (id INTEGER PRIMARY KEY AUTOINCREMENT, main_uid TEXT NOT NULL,
+		main_bvid TEXT NOT NULL, UNIQUE (main_uid, main_bvid));
+		CREATE TABLE video_merges (uid TEXT, bvid TEXT, target_uid TEXT, target_bvid TEXT);
 		INSERT INTO video_merges VALUES ('123', 'BVone', '456', 'BVmain'), ('123', 'BVtwo', '456', 'BVmain');`); err != nil {
 		t.Fatal(err)
 	}
