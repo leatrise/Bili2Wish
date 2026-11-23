@@ -29,6 +29,8 @@ const targetUID = ref('')
 const targetBVID = ref('')
 const mergeError = ref('')
 const merging = ref(false)
+const changingMain = ref(false)
+const mainChangeError = ref('')
 
 const dialog = ref(null)
 const selected = ref(null)
@@ -158,6 +160,23 @@ async function mergeVideos() {
     mergeError.value = error.message
   } finally {
     merging.value = false
+  }
+}
+
+async function makeMainVideo(item) {
+  changingMain.value = true
+  mainChangeError.value = ''
+  try {
+    await request(`/video-collections/${item.collectionId}/main`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: uid.value, bvid: item.bvid }),
+    })
+    await loadVideos(listing.value.page)
+  } catch (error) {
+    mainChangeError.value = error.message
+  } finally {
+    changingMain.value = false
   }
 }
 
@@ -299,6 +318,7 @@ onUnmounted(() => {
       <p v-if="connectionError" class="notice error" role="alert">连接后端失败。{{ connectionError }}</p>
       <p v-if="queueError" class="notice error" role="alert">{{ queueError }}</p>
       <p v-if="importError" class="notice error" role="alert">{{ importError }}</p>
+      <p v-if="mainChangeError" class="notice error" role="alert">{{ mainChangeError }}</p>
       <p v-if="importMessage" class="notice" role="status">{{ importMessage }}</p>
       <p v-if="syncError || creator?.error" class="notice error" role="alert">{{ syncError || creator.error }}</p>
       <div v-if="creator?.status === 'running' || creator?.status === 'paused'" class="notice progress" role="status">
@@ -336,9 +356,12 @@ onUnmounted(() => {
             <div class="card-body">
               <a class="video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
               <span class="muted">{{ item.bvid }}</span>
-              <p v-if="item.status === 'merged'" class="muted">
-                已合并到 <a :href="videoURL(item.mergedInto)" target="_blank" rel="noopener noreferrer">{{ item.mergedInto.bvid }}</a>
-              </p>
+              <div v-if="item.collectionId" class="muted">
+                <span>集合 #{{ item.collectionId }}</span>
+                <span v-if="item.mergedInto"> · 已合并到 <a :href="videoURL(item.mergedInto)" target="_blank" rel="noopener noreferrer">{{ item.mergedInto.bvid }}</a></span>
+                <span v-else> · 主视频</span>
+                <div v-if="item.mergedInto"><button class="text-button" :disabled="changingMain" @click="makeMainVideo(item)">设为主视频</button></div>
+              </div>
               <div class="card-footer">
                 <label class="muted"><input v-model="mergeSelection" type="checkbox" :value="item.bvid" :aria-label="`选择 ${item.title} 以合并`" /> 选择</label>
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>

@@ -30,11 +30,12 @@ type creator struct {
 }
 
 type catalog struct {
-	mu       sync.RWMutex
-	creators []*creator
-	byUID    map[string]*creator
-	dir      string
-	links    map[videoKey]videoKey
+	mu          sync.RWMutex
+	creators    []*creator
+	byUID       map[string]*creator
+	dir         string
+	links       map[videoKey]videoKey
+	collections map[videoKey]int64
 }
 
 func openCatalog(dir, configured string) (*catalog, error) {

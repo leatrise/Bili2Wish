@@ -1,0 +1,233 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log"
+	"maps"
+	"net/http"
+	"strconv"
+)
+
+type videoCollection struct {
+	ID      int64      `json:"id"`
+	Main    videoKey   `json:"main"`
+	Members []videoKey `json:"members,omitempty"`
+}
+
+func migrateCollections(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS video_collections (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, main_uid TEXT NOT NULL, main_bvid TEXT NOT NULL,
+		UNIQUE (main_uid, main_bvid)
+	);
+	CREATE TABLE IF NOT EXISTS video_collection_members (
+		uid TEXT NOT NULL, bvid TEXT NOT NULL, collection_id INTEGER NOT NULL REFERENCES video_collections(id),
+		PRIMARY KEY (uid, bvid)
+	);
+	CREATE INDEX IF NOT EXISTS video_collection_members_by_collection ON video_collection_members(collection_id);`); err != nil {
+		return err
+	}
+	var legacy bool
+	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'video_merges')").Scan(&legacy); err != nil {
+		return err
+	}
+	if legacy {
+		if _, err := tx.Exec(`INSERT INTO video_collections (main_uid, main_bvid)
+			SELECT DISTINCT target_uid, target_bvid FROM video_merges;
+		INSERT INTO video_collection_members (uid, bvid, collection_id)
+			SELECT m.uid, m.bvid, c.id FROM video_merges m JOIN video_collections c
+			ON c.main_uid = m.target_uid AND c.main_bvid = m.target_bvid;
+		DROP TABLE video_merges;`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (c *catalog) loadLinks(db *sql.DB) error {
+	if err := migrateCollections(db); err != nil {
+		return err
+	}
+	rows, err := db.Query(`SELECT c.id, c.main_uid, c.main_bvid, m.uid, m.bvid
+		FROM video_collections c LEFT JOIN video_collection_members m ON m.collection_id = c.id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	c.links = map[videoKey]videoKey{}
+	c.collections = map[videoKey]int64{}
+	for rows.Next() {
+		var id int64
+		var main videoKey
+		var uid, bvid sql.NullString
+		if err := rows.Scan(&id, &main.UID, &main.BVID, &uid, &bvid); err != nil {
+			return err
+		}
+		c.collections[main] = id
+		if uid.Valid {
+			c.links[videoKey{uid.String, bvid.String}] = main
+		}
+	}
+	return rows.Err()
+}
+
+func (c *catalog) collectionIDsLocked(next map[videoKey]videoKey) map[videoKey]int64 {
+	ids := make(map[videoKey]int64, len(c.collections))
+	for main, id := range c.collections {
+		if _, merged := next[main]; !merged {
+			ids[main] = id
+		}
+	}
+	for _, main := range next {
+		if _, exists := ids[main]; !exists {
+			ids[main] = 0
+		}
+	}
+	return ids
+}
+
+func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids map[videoKey]int64) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	retained := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		retained[id] = true
+	}
+	for _, id := range c.collections {
+		if !retained[id] {
+			if _, err := tx.Exec("DELETE FROM video_collection_members WHERE collection_id = ?", id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec("DELETE FROM video_collections WHERE id = ?", id); err != nil {
+				return err
+			}
+		}
+	}
+	for main, id := range ids {
+		if id == 0 {
+			result, err := tx.Exec("INSERT INTO video_collections (main_uid, main_bvid) VALUES (?, ?)", main.UID, main.BVID)
+			if err != nil {
+				return err
+			}
+			id, err = result.LastInsertId()
+			if err != nil {
+				return err
+			}
+			ids[main] = id
+		} else if c.collections[main] != id {
+			if _, err := tx.Exec("UPDATE video_collections SET main_uid = ?, main_bvid = ? WHERE id = ?", main.UID, main.BVID, id); err != nil {
+				return err
+			}
+		}
+	}
+	for source := range c.links {
+		if _, kept := next[source]; !kept {
+			if _, err := tx.Exec("DELETE FROM video_collection_members WHERE uid = ? AND bvid = ?", source.UID, source.BVID); err != nil {
+				return err
+			}
+		}
+	}
+	for source, main := range next {
+		id := ids[main]
+		if c.collections[c.links[source]] != id {
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO video_collection_members (uid, bvid, collection_id) VALUES (?, ?, ?)`,
+				source.UID, source.BVID, id); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	c.links, c.collections = next, ids
+	return nil
+}
+
+func (a app) getVideoCollection(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "集合 ID 无效")
+		return
+	}
+	result, err := a.readVideoCollection(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "找不到视频集合")
+		return
+	}
+	if err != nil {
+		log.Printf("read video collection: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法读取视频集合")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (a app) readVideoCollection(id int64) (videoCollection, error) {
+	a.catalog.mu.RLock()
+	defer a.catalog.mu.RUnlock()
+	db := a.queue.db
+	result := videoCollection{ID: id}
+	if err := db.QueryRow("SELECT main_uid, main_bvid FROM video_collections WHERE id = ?", id).Scan(&result.Main.UID, &result.Main.BVID); err != nil {
+		return result, err
+	}
+	rows, err := db.Query("SELECT uid, bvid FROM video_collection_members WHERE collection_id = ? ORDER BY uid, bvid", id)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var member videoKey
+		if err := rows.Scan(&member.UID, &member.BVID); err != nil {
+			return result, err
+		}
+		result.Members = append(result.Members, member)
+	}
+	return result, rows.Err()
+}
+
+func (a app) setVideoCollectionMain(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var target videoKey
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err != nil || id <= 0 || json.NewDecoder(r.Body).Decode(&target) != nil {
+		writeError(w, http.StatusBadRequest, "请提供有效的集合和主视频")
+		return
+	}
+	c := a.catalog
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.collections[target] == id {
+		writeJSON(w, http.StatusOK, videoCollection{ID: id, Main: target})
+		return
+	}
+	previous, member := c.links[target]
+	if !member || c.collections[previous] != id || !c.hasVideoLocked(target) {
+		writeError(w, http.StatusBadRequest, "请从该集合已同步的成员中选择主视频")
+		return
+	}
+	next := maps.Clone(c.links)
+	for source, main := range next {
+		if main == previous {
+			next[source] = target
+		}
+	}
+	delete(next, target)
+	next[previous] = target
+	ids := c.collectionIDsLocked(next)
+	ids[target] = id
+	if err := c.saveLinksLocked(a.queue.db, next, ids); err != nil {
+		log.Printf("change main video: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法保存主视频")
+		return
+	}
+	writeJSON(w, http.StatusOK, videoCollection{ID: id, Main: target})
+}

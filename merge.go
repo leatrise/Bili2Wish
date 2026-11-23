@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -17,31 +16,9 @@ type videoKey struct {
 
 type videoRow struct {
 	video
-	Status     string    `json:"status,omitempty"`
-	MergedInto *videoKey `json:"mergedInto,omitempty"`
-}
-
-func (c *catalog) loadLinks(db *sql.DB) error {
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS video_merges (
-		uid TEXT NOT NULL, bvid TEXT NOT NULL, target_uid TEXT NOT NULL, target_bvid TEXT NOT NULL,
-		PRIMARY KEY (uid, bvid)
-	)`); err != nil {
-		return err
-	}
-	rows, err := db.Query("SELECT uid, bvid, target_uid, target_bvid FROM video_merges")
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	c.links = map[videoKey]videoKey{}
-	for rows.Next() {
-		var source, target videoKey
-		if err := rows.Scan(&source.UID, &source.BVID, &target.UID, &target.BVID); err != nil {
-			return err
-		}
-		c.links[source] = target
-	}
-	return rows.Err()
+	Status       string    `json:"status,omitempty"`
+	MergedInto   *videoKey `json:"mergedInto,omitempty"`
+	CollectionID int64     `json:"collectionId,omitempty"`
 }
 
 func (c *catalog) videoLinks() map[videoKey]videoKey {
@@ -53,34 +30,6 @@ func (c *catalog) videoLinks() map[videoKey]videoKey {
 func (c *catalog) hasVideoLocked(key videoKey) bool {
 	entry := c.byUID[key.UID]
 	return entry != nil && slices.ContainsFunc(entry.videos, func(item video) bool { return item.BVID == key.BVID })
-}
-
-func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for source := range c.links {
-		if _, kept := next[source]; !kept {
-			if _, err := tx.Exec("DELETE FROM video_merges WHERE uid = ? AND bvid = ?", source.UID, source.BVID); err != nil {
-				return err
-			}
-		}
-	}
-	for source, target := range next {
-		if c.links[source] != target {
-			if _, err := tx.Exec(`INSERT OR REPLACE INTO video_merges (uid, bvid, target_uid, target_bvid) VALUES (?, ?, ?, ?)`,
-				source.UID, source.BVID, target.UID, target.BVID); err != nil {
-				return err
-			}
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	c.links = next
-	return nil
 }
 
 // Flatten groups to their final main video while rejecting cycles.
@@ -151,10 +100,22 @@ func (a app) mergeVideos(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := c.saveLinksLocked(a.queue.db, next); err != nil {
+	ids := c.collectionIDsLocked(next)
+	if ids[target] == 0 {
+		for _, source := range input.Sources {
+			if id := c.collections[source]; id != 0 {
+				ids[target] = id
+				break
+			}
+		}
+	}
+	if err := c.saveLinksLocked(a.queue.db, next, ids); err != nil {
 		log.Printf("save merged videos: %v", err)
 		writeError(w, http.StatusInternalServerError, "无法保存视频合并关系")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]videoKey{"mergedInto": target})
+	writeJSON(w, http.StatusOK, struct {
+		MergedInto   videoKey `json:"mergedInto"`
+		CollectionID int64    `json:"collectionId"`
+	}{MergedInto: target, CollectionID: ids[target]})
 }

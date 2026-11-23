@@ -77,6 +77,8 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/videos/export", a.exportVideos)
 	mux.HandleFunc("POST /api/videos/import", a.importVideos)
 	mux.HandleFunc("POST /api/videos/merge", a.mergeVideos)
+	mux.HandleFunc("GET /api/video-collections/{id}", a.getVideoCollection)
+	mux.HandleFunc("PUT /api/video-collections/{id}/main", a.setVideoCollectionMain)
 	mux.HandleFunc("POST /api/analyze", a.identifyGame)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "接口不存在")
@@ -150,14 +152,18 @@ func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 	page = min(page, pages)
 	start := (page - 1) * pageSize
 	items := make([]videoRow, 0, pageSize)
-	links := a.catalog.videoLinks()
+	a.catalog.mu.RLock()
 	for _, item := range videos[start:min(start+pageSize, len(videos))] {
 		row := videoRow{video: item}
-		if target, merged := links[videoKey{r.PathValue("uid"), item.BVID}]; merged {
+		key := videoKey{r.PathValue("uid"), item.BVID}
+		if target, merged := a.catalog.links[key]; merged {
 			row.Status, row.MergedInto = "merged", &target
+			key = target
 		}
+		row.CollectionID = a.catalog.collections[key]
 		items = append(items, row)
 	}
+	a.catalog.mu.RUnlock()
 	writeJSON(w, http.StatusOK, struct {
 		Items []videoRow `json:"items"`
 		Page  int        `json:"page"`
