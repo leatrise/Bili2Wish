@@ -72,6 +72,11 @@ func (q *syncQueue) restore() error {
 			id INTEGER PRIMARY KEY,
 			uid TEXT NOT NULL UNIQUE
 		);
+		CREATE TABLE IF NOT EXISTS video_game_matches (
+			uid TEXT NOT NULL, bvid TEXT NOT NULL, title TEXT NOT NULL,
+			game TEXT, search_title TEXT NOT NULL, model TEXT NOT NULL,
+			PRIMARY KEY (uid, bvid)
+		);
 	`); err != nil {
 		return err
 	}

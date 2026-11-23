@@ -200,7 +200,17 @@ func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "找不到该视频的本地投稿记录")
 		return
 	}
-	writeJSON(w, http.StatusOK, row)
+	match, err := a.videoGameMatch(key, item.Title)
+	if err != nil {
+		log.Printf("read video game match: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法读取视频的游戏识别结果")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		videoRow
+		GameMatch    *gameMatch `json:"gameMatch,omitempty"`
+		AIConfigured bool       `json:"aiConfigured"`
+	}{videoRow: row, GameMatch: match, AIConfigured: a.ai.endpoint != ""})
 }
 
 func videoMatches(item video, query string) bool {
@@ -268,18 +278,21 @@ func (a app) identifyGame(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请提供有效的 UID 和 BV 号")
 		return
 	}
+	key := videoKey{input.UID, input.BVID}
 	videos, _ := a.catalog.videos(input.UID)
 	for _, item := range videos {
 		if item.BVID == input.BVID {
-			game, err := a.ai.identifyGame(r.Context(), item.Title)
+			match, err := a.ai.identifyGame(r.Context(), item.Title)
 			if err != nil {
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
 			}
-			writeJSON(w, http.StatusOK, struct {
-				Game  *string `json:"game"`
-				Model string  `json:"model"`
-			}{Game: game, Model: a.ai.model})
+			if err := a.saveVideoGameMatch(key, item.Title, match); err != nil {
+				log.Printf("save video game match: %v", err)
+				writeError(w, http.StatusInternalServerError, "无法保存游戏识别结果")
+				return
+			}
+			writeJSON(w, http.StatusOK, match)
 			return
 		}
 	}

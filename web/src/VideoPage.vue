@@ -5,11 +5,24 @@ import { bilibiliVideoURL } from './videoLinks'
 const props = defineProps({ uid: { type: String, required: true }, bvid: { type: String, required: true } })
 const video = ref(null)
 const error = ref('')
+const identifying = ref(false)
+const identificationError = ref('')
 const controller = new AbortController()
 const published = computed(() => {
   if (!video.value?.created) return ''
   const date = new Date(video.value.created * 1000)
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short' }).format(date)
+})
+const platformLinks = computed(() => {
+  const match = video.value?.gameMatch
+  if (!match?.game) return []
+  const term = encodeURIComponent(match.searchTitle || match.game)
+  return [
+    { name: 'IsThereAnyDeal', url: `https://isthereanydeal.com/search/?q=${term}` },
+    { name: 'Steam', url: `https://store.steampowered.com/search/?term=${term}` },
+    { name: 'PlayStation Store（PS5）', url: `https://store.playstation.com/zh-hant-hk/search/${term}` },
+    { name: 'Nintendo Switch', url: `https://www.nintendo.com/us/search/?q=${term}&cat=gme` },
+  ]
 })
 
 onMounted(async () => {
@@ -26,6 +39,26 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => controller.abort())
+
+async function identifyGame() {
+  identifying.value = true
+  identificationError.value = ''
+  try {
+    const response = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: video.value.uid, bvid: video.value.bvid }),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(100000)]),
+    })
+    const result = await response.json().catch(() => null)
+    if (!response.ok || !result) throw new Error(result?.error || `识别游戏失败（HTTP ${response.status}）`)
+    video.value.gameMatch = result
+  } catch (err) {
+    if (!controller.signal.aborted) identificationError.value = err.message
+  } finally {
+    identifying.value = false
+  }
+}
 </script>
 
 <template>
@@ -62,6 +95,23 @@ onUnmounted(() => controller.abort())
           <p v-if="video.description?.trim()">{{ video.description }}</p>
           <p v-else class="muted">暂无简介</p>
         </section>
+        <section class="game-section" aria-labelledby="video-game">
+          <div class="game-heading">
+            <h2 id="video-game">相关游戏</h2>
+            <button v-if="video.aiConfigured" class="secondary" :disabled="identifying" @click="identifyGame">
+              {{ identifying ? '正在识别…' : video.gameMatch ? '重新识别' : '识别游戏' }}
+            </button>
+          </div>
+          <p v-if="identificationError" class="notice error" role="alert">{{ identificationError }}</p>
+          <template v-if="video.gameMatch?.game">
+            <p class="game-name">{{ video.gameMatch.game }}</p>
+            <nav class="platform-links" aria-label="平台搜索">
+              <a v-for="platform in platformLinks" :key="platform.name" class="secondary detail-link" :href="platform.url" target="_blank" rel="noopener noreferrer">{{ platform.name }} ↗</a>
+            </nav>
+          </template>
+          <p v-else-if="video.gameMatch" class="muted">无法仅凭标题判断游戏。</p>
+          <p v-else-if="!video.aiConfigured" class="muted">配置 AI 服务后可识别游戏。</p>
+        </section>
       </div>
     </article>
   </main>
@@ -82,6 +132,11 @@ onUnmounted(() => controller.abort())
 .description { border-top: 1px solid var(--line); padding-top: 17px; }
 .description h2 { margin-bottom: 9px; font-size: 18px; }
 .description p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.game-section { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 17px; }
+.game-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.game-heading h2 { font-size: 18px; }
+.game-name { font-weight: 650; overflow-wrap: anywhere; }
+.platform-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 @media (max-width: 760px) {
   .detail-layout { grid-template-columns: minmax(0, 1fr); }
 }
