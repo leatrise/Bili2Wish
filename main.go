@@ -74,6 +74,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("PUT /api/queue", a.setQueuePaused)
 	mux.HandleFunc("POST /api/creators/{uid}/sync", a.startSync)
 	mux.HandleFunc("GET /api/creators/{uid}/videos", a.listVideos)
+	mux.HandleFunc("GET /api/creators/{uid}/video-ids", a.listVideoIDs)
 	mux.HandleFunc("GET /api/videos/export", a.exportVideos)
 	mux.HandleFunc("POST /api/videos/import", a.importVideos)
 	mux.HandleFunc("POST /api/videos/merge", a.mergeVideos)
@@ -122,10 +123,40 @@ func (a app) setQueuePaused(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
-func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
+func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]video, bool) {
 	videos, ok := a.catalog.videos(r.PathValue("uid"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "UP 主未配置")
+		return nil, false
+	}
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if query == "" {
+		return videos, true
+	}
+	filtered := []video{}
+	for _, item := range videos {
+		if strings.Contains(strings.ToLower(item.Title), query) || strings.Contains(strings.ToLower(item.BVID), query) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered, true
+}
+
+func (a app) listVideoIDs(w http.ResponseWriter, r *http.Request) {
+	videos, ok := a.filteredVideos(w, r)
+	if !ok {
+		return
+	}
+	ids := make([]string, 0, len(videos))
+	for _, item := range videos {
+		ids = append(ids, item.BVID)
+	}
+	writeJSON(w, http.StatusOK, ids)
+}
+
+func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
+	videos, ok := a.filteredVideos(w, r)
+	if !ok {
 		return
 	}
 	const pageSize = 18
@@ -137,16 +168,6 @@ func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "页码必须为正整数")
 			return
 		}
-	}
-	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	if query != "" {
-		filtered := []video{}
-		for _, item := range videos {
-			if strings.Contains(strings.ToLower(item.Title), query) || strings.Contains(strings.ToLower(item.BVID), query) {
-				filtered = append(filtered, item)
-			}
-		}
-		videos = filtered
 	}
 	pages := max(1, (len(videos)+pageSize-1)/pageSize)
 	page = min(page, pages)

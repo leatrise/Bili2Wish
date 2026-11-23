@@ -24,6 +24,11 @@ const creator = computed(() => creators.value.find((entry) => entry.uid === uid.
 const statusLabel = { idle: '待同步', queued: '排队中', running: '同步中', paused: '同步已暂停', ready: '已同步', error: '同步失败' }
 const syncButtonLabel = { queued: '已加入队列', running: '正在同步', paused: '同步已暂停' }
 const mergeSelection = ref([])
+const multiSelect = ref(false)
+const selectingAll = ref(false)
+const selectionError = ref('')
+const selectedIDs = computed(() => new Set(mergeSelection.value))
+const pageSelected = computed(() => listing.value.items.length > 0 && listing.value.items.every((item) => selectedIDs.value.has(item.bvid)))
 const mergeDialog = ref(null)
 const targetUID = ref('')
 const targetBVID = ref('')
@@ -41,6 +46,7 @@ const analysisError = ref('')
 const analyzing = ref(false)
 let analysisRequest
 let listRequest
+let selectAllRequest
 let pollTimer
 let polling = false
 let queueRevision = 0
@@ -127,6 +133,7 @@ async function importVideos(event) {
 }
 
 function selectCreator(nextUID) {
+  cancelSearchSelection()
   uid.value = nextUID
   mergeSelection.value = []
   search.value = ''
@@ -134,6 +141,49 @@ function selectCreator(nextUID) {
   syncError.value = ''
   listing.value = { items: [], page: 1, pages: 1, count: 0 }
   loadVideos(1)
+}
+
+function toggleMultiSelect() {
+  if (multiSelect.value) {
+    cancelSearchSelection()
+    mergeSelection.value = []
+  }
+  multiSelect.value = !multiSelect.value
+}
+
+function togglePageSelection() {
+  const pageIDs = new Set(listing.value.items.map((item) => item.bvid))
+  mergeSelection.value = pageSelected.value
+    ? mergeSelection.value.filter((bvid) => !pageIDs.has(bvid))
+    : [...new Set([...mergeSelection.value, ...pageIDs])]
+}
+
+function cancelSearchSelection() {
+  selectAllRequest?.abort()
+  selectAllRequest = null
+  selectingAll.value = false
+  selectionError.value = ''
+}
+
+async function selectSearchResults() {
+  const controller = new AbortController()
+  selectAllRequest = controller
+  selectingAll.value = true
+  selectionError.value = ''
+  try {
+    const params = new URLSearchParams({ q: query.value })
+    const ids = await request(`/creators/${uid.value}/video-ids?${params}`, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+    })
+    if (selectAllRequest === controller) mergeSelection.value = [...new Set([...mergeSelection.value, ...ids])]
+  } catch (error) {
+    if (!controller.signal.aborted) selectionError.value = error.message
+  } finally {
+    if (selectAllRequest === controller) {
+      selectAllRequest = null
+      selectingAll.value = false
+    }
+  }
 }
 
 function openMerge(groupSelected = false) {
@@ -158,7 +208,7 @@ async function mergeVideos() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-    mergeSelection.value = []
+    toggleMultiSelect()
     mergeDialog.value.close()
     await loadVideos(listing.value.page)
   } catch (error) {
@@ -218,6 +268,7 @@ async function syncCreator() {
 }
 
 function filterVideos() {
+  cancelSearchSelection()
   query.value = search.value.trim()
   loadVideos(1)
 }
@@ -265,6 +316,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.clearInterval(pollTimer)
   listRequest?.abort()
+  selectAllRequest?.abort()
   analysisRequest?.abort()
 })
 </script>
@@ -313,8 +365,13 @@ onUnmounted(() => {
           </p>
         </div>
         <div v-if="creator" class="heading-actions">
-          <button v-if="mergeSelection.length > 1" class="secondary" @click="openMerge(true)">编组（{{ mergeSelection.length }}）</button>
-          <button v-if="mergeSelection.length" class="secondary" @click="openMerge()">合并到已有视频</button>
+          <button v-if="creator.count || multiSelect" class="secondary" @click="toggleMultiSelect">{{ multiSelect ? '退出多选' : '多选' }}</button>
+          <template v-if="multiSelect">
+            <button class="secondary" :disabled="listLoading || listError || selectingAll || !listing.items.length" @click="togglePageSelection">{{ pageSelected ? '取消本页全选' : '本页全选' }}</button>
+            <button v-if="query" class="secondary" :disabled="listLoading || listError || selectingAll || !listing.count" @click="selectSearchResults">{{ selectingAll ? '正在选择…' : '选择全部搜索结果' }}</button>
+            <button v-if="mergeSelection.length > 1" class="primary" :disabled="selectingAll" @click="openMerge(true)">编组（{{ mergeSelection.length }}）</button>
+            <button v-if="mergeSelection.length" class="secondary" :disabled="selectingAll" @click="openMerge()">合并到已有视频</button>
+          </template>
           <button class="primary" :disabled="syncStarting || connection !== 'ready' || Boolean(syncButtonLabel[creator.status])" @click="syncCreator">
             <span aria-hidden="true">↻</span> {{ syncButtonLabel[creator.status] ?? '同步投稿' }}
           </button>
@@ -325,6 +382,7 @@ onUnmounted(() => {
       <p v-if="queueError" class="notice error" role="alert">{{ queueError }}</p>
       <p v-if="importError" class="notice error" role="alert">{{ importError }}</p>
       <p v-if="mainChangeError" class="notice error" role="alert">{{ mainChangeError }}</p>
+      <p v-if="selectionError" class="notice error" role="alert">{{ selectionError }}</p>
       <p v-if="importMessage" class="notice" role="status">{{ importMessage }}</p>
       <p v-if="syncError || creator?.error" class="notice error" role="alert">{{ syncError || creator.error }}</p>
       <div v-if="creator?.status === 'running' || creator?.status === 'paused'" class="notice progress" role="status">
@@ -353,7 +411,7 @@ onUnmounted(() => {
           <p v-if="!creator.syncedAt && creator.status === 'idle'">同步后，即可选取视频，根据标题识别游戏。</p>
         </div>
         <div v-else class="grid" :aria-busy="listLoading">
-          <article v-for="item in listing.items" :key="item.bvid" class="card">
+          <article v-for="item in listing.items" :key="item.bvid" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(item.bvid) }">
             <a class="cover" :href="videoURL(item)" target="_blank" rel="noopener noreferrer" :aria-label="`在 B 站打开 ${item.title}`">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
@@ -369,7 +427,7 @@ onUnmounted(() => {
                 <div v-if="item.mergedInto"><button class="text-button" :disabled="changingMain" @click="makeMainVideo(item)">设为主视频</button></div>
               </div>
               <div class="card-footer">
-                <label class="muted"><input v-model="mergeSelection" type="checkbox" :value="item.bvid" :aria-label="`选择 ${item.title} 以合并`" /> 选择</label>
+                <label v-if="multiSelect" class="muted"><input v-model="mergeSelection" type="checkbox" :value="item.bvid" :aria-label="`选择 ${item.title} 以合并`" /> 选择</label>
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
                 <button class="text-button" @click="openAnalysis(item)">识别游戏</button>
               </div>
