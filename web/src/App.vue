@@ -186,6 +186,7 @@ onUnmounted(() => {
   <header class="topbar">
     <div class="wordmark"><span class="mark" aria-hidden="true">▶</span> Bili2Wish</div>
     <div class="topbar-controls">
+      <a class="secondary export-link" href="/api/videos/export" download>导出视频数据</a>
       <span class="service-status" :class="{ enabled: aiConfigured }">
         AI {{ aiConfigured ? '已配置' : '未配置' }}
       </span>

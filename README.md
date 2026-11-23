@@ -50,6 +50,7 @@ npm run dev
 - 配置 Cookie 后，后端每次同步前通过 B 站接口验证登录态。会话过期时更新 `BILI_COOKIE` 并重启服务。登录后仍可能遇到 B 站请求限制。
 - 在视频卡片上点击「识别游戏」后，AI 根据已同步的视频标题判断对应的游戏。标题线索不足或无法确定主要游戏时，页面显示「无法仅凭标题判断」。
 - AI 密钥只在后端使用。页面显示 AI 配置状态和识别结果。
+- 顶栏的「导出视频数据」会把所有已完成同步的投稿下载为 UTF-8 CSV，每行包含所属 UP 主 UID。`created` 为 Unix 时间戳（秒）。在表格软件中导入时，将 `uid` 列设为文本可保留完整数字。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -59,4 +60,5 @@ npm run dev
 | PUT | `/api/queue` | 传 `paused` 布尔值以暂停或继续队列 |
 | POST | `/api/creators/{uid}/sync` | 将 UP 主加入同步队列 |
 | GET | `/api/creators/{uid}/videos?page=1&q=` | 分页浏览投稿，支持标题或 BV 号搜索 |
+| GET | `/api/videos/export` | 下载所有已同步投稿的 CSV |
 | POST | `/api/analyze` | 传 `uid` 和 `bvid` 识别已同步视频对应的游戏，返回 `game`（无法判断时为 `null`）和 `model` |
