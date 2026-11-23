@@ -59,6 +59,7 @@ const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const label = (entry) => entry.label || `UID ${entry.uid}`
 const videoURL = (item) => `https://www.bilibili.com/video/${encodeURIComponent(item.bvid)}/`
+const collectionURL = (item) => `/collections/${item.collectionId}`
 const selectionKey = (item) => `${item.uid || uid.value}:${item.bvid}`
 const decodeSelection = (key) => ({ uid: key.slice(0, key.indexOf(':')), bvid: key.slice(key.indexOf(':') + 1) })
 
@@ -248,8 +249,8 @@ function openCollection(item) {
   loadCollection(item.collectionId)
 }
 
-function openCover(event, item) {
-  if (item.collectionSize) {
+function openCollectionCard(event, item) {
+  if (multiSelect.value && item.collectionSize && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
     event.preventDefault()
     openCollection(item)
   }
@@ -449,14 +450,14 @@ onUnmounted(() => {
         </div>
         <div v-else class="grid" :aria-busy="listLoading">
           <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }">
-            <a class="cover" :href="videoURL(item)" target="_blank" rel="noopener noreferrer" :aria-label="item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `在 B 站打开 ${item.title}`" @click="openCover($event, item)">
+            <a class="cover" :href="item.collectionSize ? collectionURL(item) : videoURL(item)" :target="item.collectionSize ? undefined : '_blank'" rel="noopener noreferrer" :aria-label="item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `在 B 站打开 ${item.title}`" @click="openCollectionCard($event, item)">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
               <small v-if="item.collectionSize">合集 · {{ item.collectionSize }} 个视频</small>
               <small v-else-if="item.length">{{ item.length }}</small>
             </a>
             <div class="card-body">
-              <button v-if="item.collectionSize" class="video-title collection-title" @click="openCollection(item)">{{ item.collectionTitle || item.title }}</button>
+              <a v-if="item.collectionSize" class="video-title collection-title" :href="collectionURL(item)" @click="openCollectionCard($event, item)">{{ item.collectionTitle || item.title }}</a>
               <a v-else class="video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
               <span class="muted">{{ item.collectionSize ? '主视频 ' : '' }}{{ item.mergedInto && item.collectionSize ? item.mergedInto.bvid : item.bvid }}</span>
               <div v-if="item.collectionId && !item.collectionSize" class="muted">

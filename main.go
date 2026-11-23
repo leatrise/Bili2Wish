@@ -85,6 +85,13 @@ func (a app) handler(webDir string) http.Handler {
 		writeError(w, http.StatusNotFound, "接口不存在")
 	})
 	if _, err := os.Stat(filepath.Join(webDir, "index.html")); err == nil {
+		mux.HandleFunc("GET /collections/{id}", func(w http.ResponseWriter, r *http.Request) {
+			if id, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err != nil || id <= 0 {
+				http.NotFound(w, r)
+				return
+			}
+			http.ServeFile(w, r, filepath.Join(webDir, "index.html"))
+		})
 		mux.Handle("GET /", http.FileServer(http.Dir(webDir)))
 	}
 	return http.NewCrossOriginProtection().Handler(mux)

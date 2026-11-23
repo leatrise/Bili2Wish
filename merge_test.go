@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,6 +27,9 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		return app{catalog: c, queue: q}
 	}
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><title>Bili2Wish</title>"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	a := open(dir)
 	a.catalog.byUID["123"].videos = []video{{BVID: "BVone", Cover: "https://example.test/first"}, {BVID: "BVtwo"}, {BVID: "BVthree"}}
 	a.catalog.byUID["456"].videos = []video{{BVID: "BVmain", Cover: "https://example.test/main-cover"}}
@@ -73,6 +77,9 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	reopened := open(dir)
 	checkLinks(reopened)
 	collectionURL := "/api/video-collections/" + strconv.FormatInt(id, 10)
+	if page := request(reopened, "GET", "/collections/"+strconv.FormatInt(id, 10), "", 200); !strings.Contains(page, "Bili2Wish") {
+		t.Fatalf("collection permalink did not serve the frontend: %s", page)
+	}
 	request(reopened, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVtwo"}],"target":{"uid":"123","bvid":"BVone"},"title":"第一条为主"}`, 200)
 	var collection videoCollection
 	body = request(reopened, "GET", collectionURL, "", 200)
@@ -80,6 +87,9 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		collection.Main != (videoKey{"123", "BVone"}) || len(collection.Members) != 3 ||
 		collection.Title != "第一条为主" || collection.Cover != "https://example.test/first" {
 		t.Fatalf("unexpected collection after switching main: %s", body)
+	}
+	if len(collection.Items) != 4 || collection.Items[0].BVID != "BVone" || collection.Items[0].UID != "123" || !collection.Items[0].Available {
+		t.Fatalf("collection page metadata did not start with the available main video: %+v", collection.Items)
 	}
 	if reopened.catalog.videoLinks()[videoKey{"456", "BVmain"}] != collection.Main {
 		t.Fatal("former main did not become a member")

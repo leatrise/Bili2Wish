@@ -1,0 +1,128 @@
+<script setup>
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+
+const props = defineProps({ id: { type: String, required: true } })
+const collection = ref(null)
+const loading = ref(true)
+const error = ref('')
+const updatingMain = ref(false)
+const controller = new AbortController()
+const title = computed(() => collection.value?.title || `合集 #${props.id}`)
+const videoURL = (item) => `https://www.bilibili.com/video/${encodeURIComponent(item.bvid)}/`
+const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
+
+async function request(suffix = '', options = {}) {
+  const response = await fetch(`/api/video-collections/${props.id}${suffix}`, {
+    ...options,
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+  })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || payload === null) throw new Error(payload?.error || `请求失败（HTTP ${response.status}）`)
+  return payload
+}
+
+async function load() {
+  try {
+    collection.value = await request()
+    document.title = `${title.value} · Bili2Wish`
+  } catch (err) {
+    if (!controller.signal.aborted) error.value = err.message
+  } finally {
+    loading.value = false
+  }
+}
+
+async function makeMain(item) {
+  updatingMain.value = true
+  error.value = ''
+  try {
+    await request('/main', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: item.uid, bvid: item.bvid }),
+    })
+    await load()
+  } catch (err) {
+    if (!controller.signal.aborted) error.value = err.message
+  } finally {
+    updatingMain.value = false
+  }
+}
+
+onMounted(load)
+onUnmounted(() => controller.abort())
+</script>
+
+<template>
+  <header class="topbar">
+    <a class="wordmark home-link" href="/"><span class="mark" aria-hidden="true">▶</span>Bili2Wish</a>
+    <a class="secondary home-link" href="/">返回视频库</a>
+  </header>
+
+  <main class="playlist-page">
+    <p v-if="loading" class="notice" role="status">正在加载合集…</p>
+    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
+    <div v-if="collection" class="playlist-layout">
+      <aside class="playlist-overview">
+        <a class="playlist-art" :href="videoURL(collection.main)" target="_blank" rel="noopener noreferrer" aria-label="在 B 站观看主视频">
+          <span aria-hidden="true">▶</span>
+          <img v-if="collection.cover" :key="collection.cover" :src="collection.cover" alt="" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
+        </a>
+        <h1>{{ title }}</h1>
+        <p class="muted">{{ collection.items.length }} 个视频</p>
+        <a class="primary home-link watch-button" :href="videoURL(collection.main)" target="_blank" rel="noopener noreferrer">观看主视频</a>
+      </aside>
+
+      <ol class="playlist-list" aria-label="合集视频">
+        <li v-for="(item, index) in collection.items" :key="`${item.uid}:${item.bvid}`" class="playlist-row">
+          <span class="playlist-position" aria-hidden="true">{{ index + 1 }}</span>
+          <a class="playlist-thumbnail" :href="videoURL(item)" target="_blank" rel="noopener noreferrer" :aria-label="`观看 ${item.title}`">
+            <span aria-hidden="true">▶</span>
+            <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
+            <span v-if="item.length" class="playlist-duration">{{ item.length }}</span>
+          </a>
+          <div class="playlist-video">
+            <a class="playlist-video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+            <p class="muted playlist-meta">
+              <span v-if="index === 0" class="main-label">主视频</span>
+              <span>{{ item.author || item.bvid }}</span>
+              <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
+            </p>
+          </div>
+          <button v-if="index > 0 && item.available" class="text-button playlist-action" :disabled="updatingMain" @click="makeMain(item)">设为主视频</button>
+        </li>
+      </ol>
+    </div>
+  </main>
+</template>
+
+<style scoped>
+.home-link { text-decoration: none; }
+.playlist-page { max-width: 1500px; margin: 0 auto; padding: 32px clamp(16px, 5vw, 66px) 48px; }
+.playlist-layout { display: grid; grid-template-columns: minmax(245px, 345px) minmax(0, 1fr); align-items: start; gap: clamp(20px, 4vw, 52px); }
+.playlist-overview { position: sticky; top: 20px; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+.playlist-overview h1 { margin: 18px 0 8px; font-size: clamp(24px, 3vw, 36px); overflow-wrap: anywhere; }
+.playlist-art, .playlist-thumbnail { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: var(--blue-tint); color: var(--blue); text-decoration: none; }
+.playlist-art img, .playlist-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.watch-button { display: inline-block; margin-top: 18px; }
+.playlist-list { margin: 0; padding: 0; list-style: none; min-width: 0; }
+.playlist-row { display: grid; grid-template-columns: 24px minmax(95px, 160px) minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.playlist-row:first-child { padding-top: 0; }
+.playlist-position { color: var(--muted); text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.playlist-duration { position: absolute; bottom: 5px; right: 5px; background: #192633; color: white; padding: 2px 5px; border-radius: 4px; font-size: 12px; }
+.playlist-video-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 650; text-decoration: none; }
+.playlist-video-title:hover { color: var(--blue); }
+.playlist-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; }
+.main-label { color: var(--blue); font-weight: 650; }
+.playlist-action { white-space: nowrap; }
+
+@media (max-width: 780px) {
+  .playlist-layout { grid-template-columns: minmax(0, 1fr); }
+  .playlist-overview { position: static; }
+  .playlist-art { max-width: 400px; }
+}
+@media (max-width: 520px) {
+  .playlist-row { grid-template-columns: 17px minmax(90px, 112px) minmax(0, 1fr); gap: 6px 10px; }
+  .playlist-action { grid-column: 3; justify-self: start; }
+}
+</style>

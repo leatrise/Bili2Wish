@@ -7,15 +7,23 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"sort"
 	"strconv"
 )
 
 type videoCollection struct {
-	ID      int64      `json:"id"`
-	Main    videoKey   `json:"main"`
-	Members []videoKey `json:"members,omitempty"`
-	Title   string     `json:"title"`
-	Cover   string     `json:"cover"`
+	ID      int64             `json:"id"`
+	Main    videoKey          `json:"main"`
+	Members []videoKey        `json:"members,omitempty"`
+	Title   string            `json:"title"`
+	Cover   string            `json:"cover"`
+	Items   []collectionVideo `json:"items,omitempty"`
+}
+
+type collectionVideo struct {
+	video
+	UID       string `json:"uid"`
+	Available bool   `json:"available"`
 }
 
 type collectionUpdate struct {
@@ -251,7 +259,26 @@ func (a app) readVideoCollection(id int64) (videoCollection, error) {
 		}
 		result.Members = append(result.Members, member)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return result, err
+	}
+	keys := append([]videoKey{result.Main}, result.Members...)
+	positions := make(map[videoKey]int, len(keys))
+	result.Items = make([]collectionVideo, len(keys))
+	for i, key := range keys {
+		positions[key] = i
+		result.Items[i] = collectionVideo{video: video{BVID: key.BVID, Title: key.BVID}, UID: key.UID}
+	}
+	for _, creator := range a.catalog.creators {
+		for _, item := range creator.videos {
+			if i, found := positions[videoKey{creator.UID, item.BVID}]; found {
+				result.Items[i] = collectionVideo{video: item, UID: creator.UID, Available: true}
+			}
+		}
+	}
+	members := result.Items[1:]
+	sort.SliceStable(members, func(i, j int) bool { return members[i].PublishedAt > members[j].PublishedAt })
+	return result, nil
 }
 
 func (a app) setVideoCollectionMain(w http.ResponseWriter, r *http.Request) {
