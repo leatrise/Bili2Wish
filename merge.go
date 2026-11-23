@@ -135,11 +135,11 @@ func (a app) mergeVideos(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	var update *collectionTitleUpdate
+	var updates map[videoKey]collectionUpdate
 	if input.Title != nil {
-		update = &collectionTitleUpdate{main: target, title: title}
+		updates = map[videoKey]collectionUpdate{target: {title: title}}
 	}
-	if err := c.saveLinksLocked(a.queue.db, next, ids, update); err != nil {
+	if err := c.saveLinksLocked(a.queue.db, next, ids, updates); err != nil {
 		log.Printf("save merged videos: %v", err)
 		writeError(w, http.StatusInternalServerError, "无法保存视频合并关系")
 		return

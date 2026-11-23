@@ -28,7 +28,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	dir := t.TempDir()
 	a := open(dir)
 	a.catalog.byUID["123"].videos = []video{{BVID: "BVone", Cover: "https://example.test/first"}, {BVID: "BVtwo"}, {BVID: "BVthree"}}
-	a.catalog.byUID["456"].videos = []video{{BVID: "BVmain"}}
+	a.catalog.byUID["456"].videos = []video{{BVID: "BVmain", Cover: "https://example.test/main-cover"}}
 	for _, entry := range a.catalog.creators {
 		if err := a.catalog.save(entry.UID, snapshot{SyncedAt: time.Now(), Videos: entry.videos}); err != nil {
 			t.Fatal(err)
@@ -91,8 +91,27 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	imported := open(t.TempDir())
 	request(imported, "POST", "/api/videos/import", data, 200)
 	checkLinks(imported)
+	var importedCollection videoCollection
+	body = request(imported, "GET", collectionURL, "", 200)
+	if err := json.Unmarshal([]byte(body), &importedCollection); err != nil || importedCollection.ID != id ||
+		importedCollection.Title != "首个集合" || importedCollection.Cover != "https://example.test/main-cover" || len(importedCollection.Members) != 3 {
+		t.Fatalf("CSV did not restore the collection: %s", body)
+	}
 	request(imported, "POST", "/api/videos/import", "uid,bvid,title,description,pic,author,length,created\n123,BVone,Updated,,,,,0\n", 200)
 	checkLinks(imported)
+	request(imported, "POST", "/api/videos/import", "uid,bvid,title,description,pic,author,length,created,status,merged_into_uid,merged_into_bvid\n123,BVone,Updated,,,,,0,merged,456,BVmain\n", 200)
+	checkLinks(imported)
+	if imported.catalog.collectionTitles[id] != "首个集合" {
+		t.Fatal("legacy CSV overwrote the collection title")
+	}
+
+	collision := open(t.TempDir())
+	collision.catalog.byUID["123"].videos = []video{{BVID: "BVexisting"}, {BVID: "BVextra"}}
+	request(collision, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVextra"}],"target":{"uid":"123","bvid":"BVexisting"},"title":"已有集合"}`, 200)
+	request(collision, "POST", "/api/videos/import", data, 200)
+	if collision.catalog.collectionTitles[id] != "已有集合" || collision.catalog.collections[videoKey{"456", "BVmain"}] == id {
+		t.Fatal("import reused an occupied collection ID")
+	}
 }
 
 func TestMigrateLegacyVideoLinks(t *testing.T) {

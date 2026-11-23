@@ -18,8 +18,8 @@ type videoCollection struct {
 	Cover   string     `json:"cover"`
 }
 
-type collectionTitleUpdate struct {
-	main  videoKey
+type collectionUpdate struct {
+	id    int64
 	title string
 }
 
@@ -111,7 +111,7 @@ func (c *catalog) collectionIDsLocked(next map[videoKey]videoKey) map[videoKey]i
 	return ids
 }
 
-func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids map[videoKey]int64, update *collectionTitleUpdate) error {
+func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids map[videoKey]int64, updates map[videoKey]collectionUpdate) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -128,6 +128,22 @@ func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids ma
 			}
 			if _, err := tx.Exec("DELETE FROM video_collections WHERE id = ?", id); err != nil {
 				return err
+			}
+		}
+	}
+	if len(updates) != 0 {
+		var lastID int64
+		if err := tx.QueryRow("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'video_collections'), 0)").Scan(&lastID); err != nil {
+			return err
+		}
+		// Reserve imported IDs before issuing automatic IDs. IDs previously used here stay reserved.
+		for main, update := range updates {
+			if ids[main] == 0 && update.id > lastID {
+				if _, err := tx.Exec("INSERT INTO video_collections (id, main_uid, main_bvid, title) VALUES (?, ?, ?, ?)", update.id, main.UID, main.BVID, update.title); err != nil {
+					return err
+				}
+				ids[main] = update.id
+				retained[update.id] = true
 			}
 		}
 	}
@@ -155,8 +171,8 @@ func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids ma
 			}
 		}
 	}
-	if update != nil {
-		if _, err := tx.Exec("UPDATE video_collections SET title = ? WHERE id = ?", update.title, ids[update.main]); err != nil {
+	for main, update := range updates {
+		if _, err := tx.Exec("UPDATE video_collections SET title = ? WHERE id = ?", update.title, ids[main]); err != nil {
 			return err
 		}
 	}
@@ -178,8 +194,8 @@ func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids ma
 			delete(c.collectionTitles, id)
 		}
 	}
-	if update != nil {
-		c.collectionTitles[ids[update.main]] = update.title
+	for main, update := range updates {
+		c.collectionTitles[ids[main]] = update.title
 	}
 	return nil
 }
