@@ -11,11 +11,11 @@ COPY go.mod *.go ./
 RUN CGO_ENABLED=0 go build -trimpath -o /out/bili2wish .
 
 FROM alpine:3.23
-RUN apk add --no-cache ca-certificates \
-  && adduser -D -H app \
+RUN adduser -D -H app \
   && mkdir /data \
   && chown app:app /data
 WORKDIR /app
+COPY --from=backend /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=backend /out/bili2wish /app/bili2wish
 COPY --from=frontend /src/web/dist /app/web/dist
 ENV LISTEN_ADDR=0.0.0.0:8080 DATA_DIR=/data
