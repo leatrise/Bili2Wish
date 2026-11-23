@@ -14,10 +14,12 @@ import (
 var baseVideoCSVColumns = []string{"uid", "bvid", "title", "description", "pic", "author", "length", "created"}
 var linkVideoCSVColumns = slices.Concat(baseVideoCSVColumns, []string{"status", "merged_into_uid", "merged_into_bvid"})
 var collectionVideoCSVColumns = slices.Concat(linkVideoCSVColumns, []string{"collection_id", "collection_title"})
-var videoCSVColumns = slices.Concat(collectionVideoCSVColumns, []string{
+var legacyGameCSVColumns = slices.Concat(collectionVideoCSVColumns, []string{
 	"game_status", "game", "game_search_title", "game_model",
 	"itad_query", "steam_term", "playstation_query", "nintendo_query",
 })
+
+var videoCSVColumns = slices.Concat(legacyGameCSVColumns, []string{"itad_slug", "steam_appid", "playstation_product_id", "nintendo_slug"})
 
 func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 	c := a.catalog
@@ -62,11 +64,12 @@ func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 			}
 			var gameStatus, game, searchTitle, model string
 			var keys platformSearchKeys
+			var ids platformIDs
 			if match, exists := matches[key]; exists && match.Title == item.Title {
 				gameStatus, model = "unknown", csvText(match.Model)
 				if match.Game != nil {
 					gameStatus, game, searchTitle = "identified", csvText(*match.Game), csvText(match.SearchTitle)
-					keys = match.PlatformKeys
+					keys, ids = match.PlatformKeys, match.ProductIDs
 				}
 			}
 			if err := writer.Write([]string{
@@ -76,6 +79,7 @@ func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 				collectionID, collectionTitle,
 				gameStatus, game, searchTitle, model,
 				csvText(keys.ITAD), csvText(keys.Steam), csvText(keys.PlayStation), csvText(keys.Nintendo),
+				ids.ITAD, ids.Steam, ids.PlayStation, ids.Nintendo,
 			}); err != nil {
 				log.Printf("write video CSV: %v", err)
 				return

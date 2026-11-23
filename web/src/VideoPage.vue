@@ -16,13 +16,13 @@ const published = computed(() => {
 const platformLinks = computed(() => {
   const match = video.value?.gameMatch
   if (!match?.game) return []
-  const keys = match.platformKeys
+  const keys = match.productIds
   if (!keys) return []
   return [
-    { name: 'IsThereAnyDeal', key: keys.itad, url: `https://isthereanydeal.com/search/?q=${encodeURIComponent(keys.itad)}` },
-    { name: 'Steam', key: keys.steam, url: `https://store.steampowered.com/search/?term=${encodeURIComponent(keys.steam)}` },
-    { name: 'PlayStation Store（PS5）', key: keys.playStation, url: `https://store.playstation.com/zh-hant-hk/search/${encodeURIComponent(keys.playStation)}` },
-    { name: 'Nintendo Switch', key: keys.nintendo, url: `https://www.nintendo.com/us/search/?q=${encodeURIComponent(keys.nintendo)}&cat=gme` },
+    { name: 'IsThereAnyDeal', key: keys.itad, url: `https://isthereanydeal.com/game/${encodeURIComponent(keys.itad)}/info/` },
+    { name: 'Steam', key: keys.steam, url: `https://store.steampowered.com/app/${encodeURIComponent(keys.steam)}/` },
+    { name: 'PlayStation Store（PS5）', key: keys.playStation, url: `https://store.playstation.com/zh-hant-hk/product/${encodeURIComponent(keys.playStation)}` },
+    { name: 'Nintendo Switch', key: keys.nintendo, url: `https://www.nintendo.com/us/store/products/${encodeURIComponent(keys.nintendo)}/` },
   ].filter(({ key }) => key)
 })
 
@@ -106,9 +106,10 @@ async function identifyGame() {
           <p v-if="identificationError" class="notice error" role="alert">{{ identificationError }}</p>
           <template v-if="video.gameMatch?.game">
             <p class="game-name">{{ video.gameMatch.game }}</p>
-            <nav v-if="platformLinks.length" class="platform-links" aria-label="平台搜索">
+            <nav v-if="platformLinks.length" class="platform-links" aria-label="游戏商品详情页">
               <a v-for="platform in platformLinks" :key="platform.name" class="secondary detail-link" :href="platform.url" target="_blank" rel="noopener noreferrer">{{ platform.name }} ↗</a>
             </nav>
+            <p v-else class="muted">暂无商品链接</p>
           </template>
           <p v-else-if="video.gameMatch" class="muted">无法仅凭标题判断游戏。</p>
           <p v-else-if="!video.aiConfigured" class="muted">配置 AI 服务后可识别游戏。</p>

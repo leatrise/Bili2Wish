@@ -120,7 +120,7 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(data.matches) != 0 {
-		if err := a.saveImportedGameMatches(data.matches); err != nil {
+		if err := a.saveImportedGameMatches(data.matches, data.hasProductIDs); err != nil {
 			log.Printf("import game matches: %v", err)
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("已导入 %d 条视频，游戏识别结果保存失败", imported))
 			return
@@ -130,10 +130,11 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 }
 
 type videoCSVImport struct {
-	videos      map[string]map[string]video
-	links       map[videoKey]videoKey
-	collections map[videoKey]collectionUpdate
-	matches     map[videoKey]storedGameMatch
+	hasProductIDs bool
+	videos        map[string]map[string]video
+	links         map[videoKey]videoKey
+	collections   map[videoKey]collectionUpdate
+	matches       map[videoKey]storedGameMatch
 }
 
 func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
@@ -146,7 +147,7 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("无法读取 CSV 表头: %w", err)
 	}
-	withGames := slices.Equal(header, videoCSVColumns)
+	withGames := slices.Equal(header, videoCSVColumns) || slices.Equal(header, legacyGameCSVColumns)
 	withCollections := withGames || slices.Equal(header, collectionVideoCSVColumns)
 	withStatus := withCollections || slices.Equal(header, linkVideoCSVColumns)
 	if !withStatus && !slices.Equal(header, baseVideoCSVColumns) {
@@ -160,7 +161,7 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 	for row := 2; ; row++ {
 		cells, err := reader.Read()
 		if err == io.EOF {
-			return &videoCSVImport{videos: groups, links: links, collections: collections, matches: matches}, nil
+			return &videoCSVImport{hasProductIDs: slices.Equal(header, videoCSVColumns), videos: groups, links: links, collections: collections, matches: matches}, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("无法读取第 %d 条 CSV 记录: %w", row, err)
@@ -235,17 +236,24 @@ func readCSVGameMatch(title string, cells []string) (*storedGameMatch, error) {
 		ITAD: originalCSVText(cells[4]), Steam: originalCSVText(cells[5]),
 		PlayStation: originalCSVText(cells[6]), Nintendo: originalCSVText(cells[7]),
 	}
+	var ids platformIDs
+	if len(cells) == 12 {
+		ids = platformIDs{ITAD: cells[8], Steam: cells[9], PlayStation: cells[10], Nintendo: cells[11]}
+		if err := ids.validate(); err != nil {
+			return nil, err
+		}
+	}
 	switch cells[0] {
 	case "identified":
 		if strings.TrimSpace(name) != "" {
-			return &storedGameMatch{Title: title, gameMatch: gameMatch{Game: &name, SearchTitle: searchTitle, Model: model, PlatformKeys: keys}}, nil
+			return &storedGameMatch{Title: title, gameMatch: gameMatch{Game: &name, SearchTitle: searchTitle, Model: model, PlatformKeys: keys, ProductIDs: ids}}, nil
 		}
 	case "unknown":
-		if name == "" && searchTitle == "" && keys == (platformSearchKeys{}) {
+		if name == "" && searchTitle == "" && keys == (platformSearchKeys{}) && ids == (platformIDs{}) {
 			return &storedGameMatch{Title: title, gameMatch: gameMatch{Model: model}}, nil
 		}
 	case "":
-		if name == "" && searchTitle == "" && model == "" && keys == (platformSearchKeys{}) {
+		if name == "" && searchTitle == "" && model == "" && keys == (platformSearchKeys{}) && ids == (platformIDs{}) {
 			return nil, nil
 		}
 	}

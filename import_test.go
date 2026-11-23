@@ -32,7 +32,7 @@ func TestImportVideosCSV(t *testing.T) {
 	source := app{catalog: sourceCatalog, queue: sourceQueue}
 	name := "已识别游戏"
 	keys := platformSearchKeys{ITAD: "ITAD title", Steam: "Steam & DLC", PlayStation: "PS5 繁體名", Nintendo: "Nintendo: Title"}
-	known := &gameMatch{Game: &name, SearchTitle: "original title", Model: "test-model", PlatformKeys: keys}
+	known := &gameMatch{Game: &name, SearchTitle: "original title", Model: "test-model", PlatformKeys: keys, ProductIDs: platformIDs{ITAD: "grand-theft-auto-vi-xbox-series-xs", Steam: "305620", PlayStation: "EP1004-PPSA01547_00-GTAVISTANDARD001", Nintendo: "test-switch"}}
 	if err := source.saveVideoGameMatch(videoKey{"123", updated.BVID}, updated.Title, known); err != nil {
 		t.Fatal(err)
 	}

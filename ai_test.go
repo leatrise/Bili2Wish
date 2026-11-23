@@ -84,9 +84,9 @@ func TestIdentifyGameFromSyncedTitle(t *testing.T) {
 				a.handler(t.TempDir()).ServeHTTP(detail, httptest.NewRequest(http.MethodGet, "/api/creators/123/videos/BV1234567890", nil))
 				var saved struct {
 					GameMatch struct {
-						Game         json.RawMessage
-						SearchTitle  string
-						PlatformKeys platformSearchKeys
+						Game        json.RawMessage
+						SearchTitle string
+						ProductIDs  platformIDs
 					} `json:"gameMatch"`
 				}
 				if err := json.Unmarshal(detail.Body.Bytes(), &saved); detail.Code != http.StatusOK || err != nil || string(saved.GameMatch.Game) != tc.game {
@@ -95,8 +95,8 @@ func TestIdentifyGameFromSyncedTitle(t *testing.T) {
 				if tc.name == "recognized" && saved.GameMatch.SearchTitle != "The Legend of Zelda: Tears of the Kingdom" {
 					t.Fatalf("the official search name was not retained: %+v", saved.GameMatch)
 				}
-				if tc.name == "recognized" && saved.GameMatch.PlatformKeys.Steam != saved.GameMatch.SearchTitle {
-					t.Fatal("official title was not saved as the default platform parameter")
+				if tc.name == "recognized" && saved.GameMatch.ProductIDs != (platformIDs{}) {
+					t.Fatal("title-only recognition created product IDs")
 				}
 			}
 		})
