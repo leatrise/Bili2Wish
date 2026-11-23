@@ -35,10 +35,7 @@ type catalog struct {
 	creators []*creator
 	byUID    map[string]*creator
 	dir      string
-	active   string
 }
-
-var errSyncInProgress = errors.New("已有 UP 主正在同步，请等本次同步结束")
 
 func openCatalog(dir, configured string) (*catalog, error) {
 	c := &catalog{dir: dir, creators: []*creator{}, byUID: map[string]*creator{}}
@@ -100,23 +97,7 @@ func (c *catalog) save(uid string, saved snapshot) error {
 	return os.Rename(file.Name(), c.snapshotPath(uid))
 }
 
-func (c *catalog) startSync(uid string, bili bilibiliClient) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry := c.byUID[uid]
-	if entry == nil {
-		return os.ErrNotExist
-	}
-	if c.active != "" {
-		return errSyncInProgress
-	}
-	c.active = uid
-	entry.Status, entry.Error, entry.Fetched, entry.Total = "running", "", 0, 0
-	go c.sync(entry, bili)
-	return nil
-}
-
-func (c *catalog) sync(entry *creator, bili bilibiliClient) {
+func (c *catalog) sync(entry *creator, bili bilibiliClient) (snapshot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	videos, err := bili.videos(ctx, entry.UID, func(fetched, total int) {
@@ -130,14 +111,7 @@ func (c *catalog) sync(entry *creator, bili bilibiliClient) {
 			err = fmt.Errorf("保存投稿快照失败: %w", saveErr)
 		}
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.active = ""
-	if err != nil {
-		entry.Status, entry.Error = "error", err.Error()
-		return
-	}
-	entry.apply(saved)
+	return saved, err
 }
 
 func (c *catalog) status() []creator {

@@ -7,7 +7,9 @@ RUN npm run build
 
 FROM golang:1.26-alpine AS backend
 WORKDIR /src
-COPY go.mod *.go ./
+COPY go.mod go.sum ./
+RUN go mod download
+COPY *.go ./
 RUN CGO_ENABLED=0 go build -trimpath -o /out/bili2wish .
 
 FROM alpine:3.23

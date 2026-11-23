@@ -49,7 +49,12 @@ func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.startSync("123", bili); err != nil {
+	queue, err := openSyncQueue(c, bili)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.db.Close()
+	if _, err := queue.enqueue("123"); err != nil {
 		t.Fatal(err)
 	}
 	first := awaitSync(t, c)
@@ -57,7 +62,7 @@ func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
 		t.Fatalf("unexpected first sync: %+v", first)
 	}
 	rejectPageTwo.Store(true)
-	if err := c.startSync("123", bili); err != nil {
+	if _, err := queue.enqueue("123"); err != nil {
 		t.Fatal(err)
 	}
 	second := awaitSync(t, c)

@@ -2,7 +2,7 @@
 
 同步指定 B 站 UP 主的公开投稿，在浏览器查看视频列表并通过标题识别视频对应的游戏。
 
-后端使用 Go 标准库，前端使用 Vue 3 和 Vite。开发时可以分开启动，部署时通过 Docker Compose 运行一个服务，由 Go 同时提供 API 和前端静态文件。投稿快照保存在本地 JSON 文件里。
+后端使用 Go 和 SQLite，前端使用 Vue 3 和 Vite。开发时可以分开启动，部署时通过 Docker Compose 运行一个服务，由 Go 同时提供 API 和前端静态文件。投稿快照保存在本地 JSON 文件里，同步队列保存在 SQLite 中。
 
 ## Docker 启动
 
@@ -20,7 +20,7 @@ Copy-Item .env.example .env
 docker compose up -d --build
 ```
 
-打开 [http://localhost:8080](http://localhost:8080)，选中 UP 主并点击「同步投稿」。Compose 默认只在本机开放端口，`catalog` 数据卷保留已完成的投稿快照。修改 `.env` 后再次运行 `docker compose up -d` 会应用新配置。
+打开 [http://localhost:8080](http://localhost:8080)，选中 UP 主并点击「同步投稿」。Compose 默认只在本机开放端口，`catalog` 数据卷保留已完成的投稿快照、队列暂停状态和待执行任务。重建容器时继续使用同一个数据卷即可恢复。修改 `.env` 后再次运行 `docker compose up -d` 会应用新配置。
 
 ## 本地开发
 
@@ -46,6 +46,7 @@ npm run dev
 ## 同步与游戏识别
 
 - 同步按页读取 B 站网页端投稿列表，直到收到上游报告的全部公开稿件。一次同步一位 UP 主。接口遇到平台风控、分页缺失或同步期间总数变化时，页面会显示失败原因，上一次成功同步的快照可继续浏览。
+- 顶栏的「暂停队列」会停止启动等待中的任务，正在同步的任务可以完成。暂停期间仍可加入任务。「继续队列」按提交顺序执行。队列状态和等待项保存在数据目录的 `queue.sqlite` 中。重建容器时中断的任务回到队首，从第一页重新同步。
 - 配置 Cookie 后，后端每次同步前通过 B 站接口验证登录态。会话过期时更新 `BILI_COOKIE` 并重启服务。登录后仍可能遇到 B 站请求限制。
 - 在视频卡片上点击「识别游戏」后，AI 根据已同步的视频标题判断对应的游戏。标题线索不足或无法确定主要游戏时，页面显示「无法仅凭标题判断」。
 - AI 密钥只在后端使用。页面显示 AI 配置状态和识别结果。
@@ -54,6 +55,8 @@ npm run dev
 | --- | --- | --- |
 | GET | `/api/health` | 查看服务和 AI 配置状态 |
 | GET | `/api/creators` | 获取配置的 UP 主、同步状态和进度 |
-| POST | `/api/creators/{uid}/sync` | 启动后台同步 |
+| GET | `/api/queue` | 获取队列暂停状态和等待项数量 |
+| PUT | `/api/queue` | 传 `paused` 布尔值以暂停或继续队列 |
+| POST | `/api/creators/{uid}/sync` | 将 UP 主加入同步队列 |
 | GET | `/api/creators/{uid}/videos?page=1&q=` | 分页浏览投稿，支持标题或 BV 号搜索 |
 | POST | `/api/analyze` | 传 `uid` 和 `bvid` 识别已同步视频对应的游戏，返回 `game`（无法判断时为 `null`）和 `model` |

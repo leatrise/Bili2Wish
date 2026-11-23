@@ -15,7 +15,7 @@ import (
 
 type app struct {
 	catalog *catalog
-	bili    bilibiliClient
+	queue   *syncQueue
 	ai      aiClient
 }
 
@@ -30,7 +30,6 @@ func main() {
 	}
 	a := app{
 		catalog: catalog,
-		bili:    bili,
 		ai: aiClient{
 			http: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
@@ -39,6 +38,10 @@ func main() {
 		},
 	}
 	if err := a.ai.configure(strings.TrimSpace(os.Getenv("AI_BASE_URL"))); err != nil {
+		log.Fatal(err)
+	}
+	a.queue, err = openSyncQueue(catalog, bili)
+	if err != nil {
 		log.Fatal(err)
 	}
 	server := &http.Server{
@@ -65,6 +68,10 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/creators", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, a.catalog.status())
 	})
+	mux.HandleFunc("GET /api/queue", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, a.queue.status())
+	})
+	mux.HandleFunc("PUT /api/queue", a.setQueuePaused)
 	mux.HandleFunc("POST /api/creators/{uid}/sync", a.startSync)
 	mux.HandleFunc("GET /api/creators/{uid}/videos", a.listVideos)
 	mux.HandleFunc("POST /api/analyze", a.identifyGame)
@@ -78,15 +85,36 @@ func (a app) handler(webDir string) http.Handler {
 }
 
 func (a app) startSync(w http.ResponseWriter, r *http.Request) {
-	err := a.catalog.startSync(r.PathValue("uid"), a.bili)
+	status, err := a.queue.enqueue(r.PathValue("uid"))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		writeError(w, http.StatusNotFound, "UP 主未配置")
 	case errors.Is(err, errSyncInProgress):
 		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		log.Printf("enqueue sync job: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法写入同步队列")
 	default:
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "running"})
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": status})
 	}
+}
+
+func (a app) setQueuePaused(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Paused *bool `json:"paused"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Paused == nil {
+		writeError(w, http.StatusBadRequest, "请提供有效的队列暂停状态")
+		return
+	}
+	status, err := a.queue.setPaused(*input.Paused)
+	if err != nil {
+		log.Printf("update sync queue state: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法保存队列状态")
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (a app) listVideos(w http.ResponseWriter, r *http.Request) {

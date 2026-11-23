@@ -6,6 +6,9 @@ const uid = ref('')
 const aiConfigured = ref(false)
 const connection = ref('connecting')
 const connectionError = ref('')
+const queue = ref(null)
+const queueUpdating = ref(false)
+const queueError = ref('')
 const syncError = ref('')
 const listError = ref('')
 const listLoading = ref(false)
@@ -14,8 +17,7 @@ const search = ref('')
 const query = ref('')
 const listing = ref({ items: [], page: 1, pages: 1, count: 0 })
 const creator = computed(() => creators.value.find((entry) => entry.uid === uid.value))
-const active = computed(() => creators.value.some((entry) => entry.status === 'running'))
-const statusLabel = { idle: '待同步', running: '同步中', ready: '已同步', error: '同步失败' }
+const statusLabel = { idle: '待同步', queued: '排队中', running: '同步中', ready: '已同步', error: '同步失败' }
 
 const dialog = ref(null)
 const selected = ref(null)
@@ -26,6 +28,7 @@ let analysisRequest
 let listRequest
 let pollTimer
 let polling = false
+let queueRevision = 0
 
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
@@ -44,11 +47,13 @@ async function request(path, options = {}) {
 async function refreshCreators() {
   if (polling) return
   polling = true
+  const revision = queueRevision
   try {
-    const [entries, health] = await Promise.all([request('/creators'), request('/health')])
+    const [entries, health, queueStatus] = await Promise.all([request('/creators'), request('/health'), request('/queue')])
     const previousSync = creator.value?.syncedAt
     creators.value = entries
     aiConfigured.value = health.aiConfigured
+    if (!queueUpdating.value && revision === queueRevision) queue.value = queueStatus
     connection.value = 'ready'
     connectionError.value = ''
     if (!creator.value && entries.length) {
@@ -62,6 +67,25 @@ async function refreshCreators() {
   } finally {
     polling = false
   }
+}
+
+async function toggleQueue() {
+  if (!queue.value || queueUpdating.value) return
+  queueError.value = ''
+  queueUpdating.value = true
+  try {
+    queue.value = await request('/queue', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paused: !queue.value.paused }),
+    })
+  } catch (error) {
+    queueError.value = error.message
+  } finally {
+    queueRevision++
+    queueUpdating.value = false
+  }
+  refreshCreators()
 }
 
 function selectCreator(nextUID) {
@@ -160,9 +184,17 @@ onUnmounted(() => {
 <template>
   <header class="topbar">
     <div class="wordmark"><span class="mark" aria-hidden="true">▶</span> Bili2Wish</div>
-    <span class="service-status" :class="{ enabled: aiConfigured }">
-      AI {{ aiConfigured ? '已配置' : '未配置' }}
-    </span>
+    <div class="topbar-controls">
+      <span class="service-status" :class="{ enabled: aiConfigured }">
+        AI {{ aiConfigured ? '已配置' : '未配置' }}
+      </span>
+      <template v-if="queue">
+        <span class="muted" role="status">{{ queue.paused ? '队列已暂停' : '队列已启用' }} · {{ queue.pending }} 项等待</span>
+        <button class="secondary" :disabled="queueUpdating || connection !== 'ready'" @click="toggleQueue">
+          {{ queue.paused ? '继续队列' : '暂停队列' }}
+        </button>
+      </template>
+    </div>
   </header>
 
   <div class="layout">
@@ -187,12 +219,14 @@ onUnmounted(() => {
             {{ creator.count.toLocaleString() }} 个视频<span v-if="creator.syncedAt"> · 更新于 {{ dateTime.format(new Date(creator.syncedAt)) }}</span>
           </p>
         </div>
-        <button v-if="creator" class="primary" :disabled="active || syncStarting || connection !== 'ready'" @click="syncCreator">
-          <span aria-hidden="true">↻</span> {{ creator.status === 'running' ? '正在同步' : '同步投稿' }}
+        <button v-if="creator" class="primary" :disabled="syncStarting || connection !== 'ready' || creator.status === 'running' || creator.status === 'queued'" @click="syncCreator">
+          <span aria-hidden="true">↻</span> {{ creator.status === 'running' ? '正在同步' : creator.status === 'queued' ? '已加入队列' : '同步投稿' }}
         </button>
       </div>
 
       <p v-if="connectionError" class="notice error" role="alert">连接后端失败。{{ connectionError }}</p>
+      <p v-if="queueError" class="notice error" role="alert">{{ queueError }}</p>
+      <p v-if="queue?.paused && queue.running" class="notice">队列已暂停，当前同步会继续完成。</p>
       <p v-if="syncError || creator?.error" class="notice error" role="alert">{{ syncError || creator.error }}</p>
       <div v-if="creator?.status === 'running'" class="notice progress" role="status">
         <span>{{ creator.total ? `已读取 ${creator.fetched} / ${creator.total} 个视频` : '正在读取投稿列表…' }}</span>
