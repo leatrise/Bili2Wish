@@ -1,0 +1,59 @@
+# Bili2Wish
+
+同步指定 B 站 UP 主的公开投稿，在浏览器查看视频列表并发起 AI 解析。
+
+后端使用 Go 标准库，前端使用 Vue 3 和 Vite。开发时可以分开启动，部署时通过 Docker Compose 运行一个服务，由 Go 同时提供 API 和前端静态文件。投稿快照保存在本地 JSON 文件里。
+
+## Docker 启动
+
+```powershell
+Copy-Item .env.example .env
+```
+
+在 `.env` 里填写 `BILI_CREATORS`，格式为 `UID:显示名称,UID:显示名称`。显示名称可省略。UP 主空间地址 `https://space.bilibili.com/<UID>` 中的数字就是 UID。
+
+建议在 `.env` 里填写 `BILI_COOKIE`，使用本人已登录的 B 站网页会话。在浏览器登录 B 站后，打开任意 UP 主空间的投稿页，在开发者工具的「网络」里找到发送至 `api.bilibili.com` 的请求，将请求头 `Cookie` 的值填在 `BILI_COOKIE='…'` 中。Cookie 至少需要包含 `SESSDATA`，其值按原样保存。留空时会以匿名方式请求。请把 Cookie 保存在本机的 `.env` 或后端环境变量里。
+
+要启用 AI，填写 `AI_BASE_URL` 和 `AI_MODEL`。`AI_BASE_URL` 是兼容 Chat Completions 服务的基址，如 `https://api.example.com/v1`。后端会请求 `POST /chat/completions`。服务要求 Bearer 认证时，再填写 `AI_API_KEY`。在 Docker Desktop 里连接宿主机上的模型服务，可以用 `http://host.docker.internal:端口/v1`。
+
+```powershell
+docker compose up -d --build
+```
+
+打开 [http://localhost:8080](http://localhost:8080)，选中 UP 主并点击「同步投稿」。Compose 默认只在本机开放端口，`catalog` 数据卷保留已完成的投稿快照。修改 `.env` 后再次运行 `docker compose up -d` 会应用新配置。
+
+## 本地开发
+
+需要 Go 1.26 和 Node.js 22.12 或更新版本。Go 从进程环境读取配置。以 PowerShell 为例，在项目根目录执行以下命令，并将占位值替换为实际配置。
+
+```powershell
+$env:BILI_CREATORS = '123456:UP 主名称,234567'
+# 使用 B 站登录态时，在后端进程环境中设置 BILI_COOKIE。
+# 启用 AI 时另外设置 AI_BASE_URL、AI_MODEL 和服务所需的 AI_API_KEY。
+go run .
+```
+
+在另一个终端从项目根目录启动前端。
+
+```powershell
+Set-Location web
+npm ci
+npm run dev
+```
+
+打开 [http://localhost:5173](http://localhost:5173)。Vite 把 `/api` 转发到后端的 `127.0.0.1:8080`。也可以运行 `npm run build`，再从项目根目录启动 Go 服务，通过 `8080` 直接访问编译后的页面。
+
+## 同步与解析
+
+- 同步按页读取 B 站网页端投稿列表，直到收到上游报告的全部公开稿件。一次同步一位 UP 主。接口遇到平台风控、分页缺失或同步期间总数变化时，页面会显示失败原因，上一次成功同步的快照可继续浏览。
+- 配置 Cookie 后，后端每次同步前通过 B 站接口验证登录态。会话过期时更新 `BILI_COOKIE` 并重启服务。登录后仍可能遇到 B 站请求限制。
+- AI 解析发送所选视频的标题、UP 主和简介，以及手动填写的字幕或文字稿。补充文字稿后，模型可依据实际内容摘要。当前输入范围为文本。
+- AI 密钥只在后端使用。页面只显示配置状态和模型返回的文本。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/health` | 查看服务和 AI 配置状态 |
+| GET | `/api/creators` | 获取配置的 UP 主、同步状态和进度 |
+| POST | `/api/creators/{uid}/sync` | 启动后台同步 |
+| GET | `/api/creators/{uid}/videos?page=1&q=` | 分页浏览投稿，支持标题或 BV 号搜索 |
+| POST | `/api/analyze` | 解析已同步的视频，传 `uid`、`bvid` 和可选 `transcript` |

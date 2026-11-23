@@ -1,0 +1,6 @@
+.env
+/data/
+/web/dist/
+/web/node_modules/
+/bili2wish
+/bili2wish.exe

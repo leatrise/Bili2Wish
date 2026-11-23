@@ -1,0 +1,17 @@
+services:
+  bili2wish:
+    build: .
+    environment:
+      BILI_CREATORS: ${BILI_CREATORS:-}
+      BILI_COOKIE: ${BILI_COOKIE:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - catalog:/data
+    restart: unless-stopped
+
+volumes:
+  catalog:

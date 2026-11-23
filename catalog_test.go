@@ -1,0 +1,96 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
+	var rejectPageTwo atomic.Bool
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/x/web-interface/nav" {
+			fmt.Fprint(w, `{"code":-101,"data":{"wbi_img":{"img_url":"https://example.test/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://example.test/4932caff0ff746eab6f01bf08b70ac45.png"}}}`)
+			return
+		}
+		query := r.URL.Query()
+		if r.URL.Path != "/x/space/wbi/arc/search" || query.Get("mid") != "123" || query.Get("w_rid") == "" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var items []video
+		switch query.Get("pn") {
+		case "1":
+			for i := 0; i < biliPageSize; i++ {
+				items = append(items, video{BVID: fmt.Sprintf("BV%010d", i), Title: "First page"})
+			}
+		case "2":
+			if rejectPageTwo.Load() {
+				http.Error(w, "rate limited", http.StatusPreconditionFailed)
+				return
+			}
+			items = []video{{BVID: "BVlastvideo1", Title: "Last page"}}
+		default:
+			http.Error(w, "unexpected page", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+			"list": map[string]any{"vlist": items}, "page": map[string]int{"count": biliPageSize + 1},
+		}})
+	})
+	client := &http.Client{Transport: handlerTransport{upstream}}
+	bili := bilibiliClient{http: client, base: "https://example.test"}
+	dir := t.TempDir()
+	c, err := openCatalog(dir, "123:示例 UP 主")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.startSync("123", bili); err != nil {
+		t.Fatal(err)
+	}
+	first := awaitSync(t, c)
+	if first.Status != "ready" || first.Count != biliPageSize+1 || first.SyncedAt == nil {
+		t.Fatalf("unexpected first sync: %+v", first)
+	}
+	rejectPageTwo.Store(true)
+	if err := c.startSync("123", bili); err != nil {
+		t.Fatal(err)
+	}
+	second := awaitSync(t, c)
+	if second.Status != "error" || second.Count != first.Count || second.Fetched != biliPageSize || second.SyncedAt == nil || !first.SyncedAt.Equal(*second.SyncedAt) {
+		t.Fatalf("failed sync replaced the complete catalog: %+v", second)
+	}
+	restarted, err := openCatalog(dir, "123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, _ := restarted.videos("123")
+	if len(items) != first.Count || items[len(items)-1].Title != "Last page" {
+		t.Fatalf("restart failed to load the complete snapshot: %d videos", len(items))
+	}
+}
+
+type handlerTransport struct{ http.Handler }
+
+func (h handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	h.ServeHTTP(recorder, r)
+	return recorder.Result(), nil
+}
+
+func awaitSync(t *testing.T, c *catalog) creator {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		entry := c.status()[0]
+		if entry.Status != "running" {
+			return entry
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("synchronization failed to finish")
+	return creator{}
+}

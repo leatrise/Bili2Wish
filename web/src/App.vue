@@ -1,0 +1,268 @@
+<script setup>
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+
+const creators = ref([])
+const uid = ref('')
+const aiConfigured = ref(false)
+const connection = ref('connecting')
+const connectionError = ref('')
+const syncError = ref('')
+const listError = ref('')
+const listLoading = ref(false)
+const syncStarting = ref(false)
+const search = ref('')
+const query = ref('')
+const listing = ref({ items: [], page: 1, pages: 1, count: 0 })
+const creator = computed(() => creators.value.find((entry) => entry.uid === uid.value))
+const active = computed(() => creators.value.some((entry) => entry.status === 'running'))
+const statusLabel = { idle: '待同步', running: '同步中', ready: '已同步', error: '同步失败' }
+
+const dialog = ref(null)
+const selected = ref(null)
+const transcript = ref('')
+const result = ref(null)
+const analysisError = ref('')
+const analyzing = ref(false)
+let analysisRequest
+let listRequest
+let pollTimer
+let polling = false
+
+const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
+const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+const label = (entry) => entry.label || `UID ${entry.uid}`
+const videoURL = (item) => `https://www.bilibili.com/video/${encodeURIComponent(item.bvid)}/`
+
+async function request(path, options = {}) {
+  const response = await fetch(`/api${path}`, { signal: AbortSignal.timeout(10000), ...options })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || payload === null) {
+    throw new Error(payload?.error || `服务请求失败（HTTP ${response.status}）`)
+  }
+  return payload
+}
+
+async function refreshCreators() {
+  if (polling) return
+  polling = true
+  try {
+    const [entries, health] = await Promise.all([request('/creators'), request('/health')])
+    const previousSync = creator.value?.syncedAt
+    creators.value = entries
+    aiConfigured.value = health.aiConfigured
+    connection.value = 'ready'
+    connectionError.value = ''
+    if (!creator.value && entries.length) {
+      selectCreator(entries[0].uid)
+    } else if (creator.value?.syncedAt !== previousSync) {
+      loadVideos(listing.value.page)
+    }
+  } catch (error) {
+    connection.value = 'error'
+    connectionError.value = error.message
+  } finally {
+    polling = false
+  }
+}
+
+function selectCreator(nextUID) {
+  uid.value = nextUID
+  search.value = ''
+  query.value = ''
+  syncError.value = ''
+  listing.value = { items: [], page: 1, pages: 1, count: 0 }
+  loadVideos(1)
+}
+
+async function loadVideos(page) {
+  listRequest?.abort()
+  const controller = new AbortController()
+  listRequest = controller
+  listLoading.value = true
+  listError.value = ''
+  const params = new URLSearchParams({ page, q: query.value })
+  try {
+    const data = await request(`/creators/${uid.value}/videos?${params}`, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+    })
+    if (listRequest === controller) listing.value = data
+  } catch (error) {
+    if (!controller.signal.aborted) listError.value = error.message
+  } finally {
+    if (listRequest === controller) listLoading.value = false
+  }
+}
+
+async function syncCreator() {
+  syncError.value = ''
+  syncStarting.value = true
+  try {
+    await request(`/creators/${uid.value}/sync`, { method: 'POST' })
+    await refreshCreators()
+  } catch (error) {
+    syncError.value = error.message
+  } finally {
+    syncStarting.value = false
+  }
+}
+
+function filterVideos() {
+  query.value = search.value.trim()
+  loadVideos(1)
+}
+
+function openAnalysis(item) {
+  selected.value = { ...item, uid: uid.value }
+  transcript.value = ''
+  result.value = null
+  analysisError.value = ''
+  dialog.value.showModal()
+}
+
+function closeAnalysis() {
+  analysisRequest?.abort()
+  analyzing.value = false
+  selected.value = null
+}
+
+async function analyze() {
+  if (!selected.value || analyzing.value) return
+  const controller = new AbortController()
+  analysisRequest = controller
+  analyzing.value = true
+  result.value = null
+  analysisError.value = ''
+  try {
+    const data = await request('/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: selected.value.uid, bvid: selected.value.bvid, transcript: transcript.value }),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(100000)]),
+    })
+    if (!controller.signal.aborted) result.value = data
+  } catch (error) {
+    if (!controller.signal.aborted) analysisError.value = error.message
+  } finally {
+    if (analysisRequest === controller) analyzing.value = false
+  }
+}
+
+onMounted(() => {
+  refreshCreators()
+  pollTimer = window.setInterval(refreshCreators, 2500)
+})
+
+onUnmounted(() => {
+  window.clearInterval(pollTimer)
+  listRequest?.abort()
+  analysisRequest?.abort()
+})
+</script>
+
+<template>
+  <header class="topbar">
+    <div class="wordmark"><span class="mark" aria-hidden="true">▶</span> Bili2Wish</div>
+    <span class="service-status" :class="{ enabled: aiConfigured }">
+      AI {{ aiConfigured ? '已配置' : '未配置' }}
+    </span>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <h2>UP 主</h2>
+      <nav aria-label="已配置的 UP 主">
+        <button v-for="entry in creators" :key="entry.uid" class="creator" :class="{ selected: uid === entry.uid }"
+          :aria-current="uid === entry.uid ? 'true' : undefined" @click="selectCreator(entry.uid)">
+          <span class="creator-icon" aria-hidden="true">{{ (entry.label || entry.uid).slice(0, 1) }}</span>
+          <span class="creator-name"><strong>{{ label(entry) }}</strong><small>{{ statusLabel[entry.status] }}</small></span>
+          <span class="creator-count">{{ entry.count }}</span>
+        </button>
+      </nav>
+      <p v-if="!creators.length && connection === 'ready'" class="muted">暂无已配置的 UP 主</p>
+    </aside>
+
+    <main>
+      <div class="heading">
+        <div>
+          <h1>{{ creator ? label(creator) : '视频库' }}</h1>
+          <p v-if="creator" class="muted">
+            {{ creator.count.toLocaleString() }} 个视频<span v-if="creator.syncedAt"> · 更新于 {{ dateTime.format(new Date(creator.syncedAt)) }}</span>
+          </p>
+        </div>
+        <button v-if="creator" class="primary" :disabled="active || syncStarting || connection !== 'ready'" @click="syncCreator">
+          <span aria-hidden="true">↻</span> {{ creator.status === 'running' ? '正在同步' : '同步投稿' }}
+        </button>
+      </div>
+
+      <p v-if="connectionError" class="notice error" role="alert">连接后端失败。{{ connectionError }}</p>
+      <p v-if="syncError || creator?.error" class="notice error" role="alert">{{ syncError || creator.error }}</p>
+      <div v-if="creator?.status === 'running'" class="notice progress" role="status">
+        <span>{{ creator.total ? `已读取 ${creator.fetched} / ${creator.total} 个视频` : '正在读取投稿列表…' }}</span>
+        <progress :value="creator.total ? creator.fetched : null" :max="creator.total || 1" />
+      </div>
+
+      <div v-if="connection === 'connecting' && !creator" class="empty" role="status">正在连接后端…</div>
+      <div v-else-if="!creator && connection === 'ready'" class="empty">
+        <span class="empty-icon" aria-hidden="true">▶</span>
+        <h2>配置要同步的 UP 主</h2>
+        <p>在 <code>BILI_CREATORS</code> 中填入 UP 主的 UID，重启后端后即可同步投稿。</p>
+      </div>
+
+      <template v-if="creator">
+        <form v-if="creator.count" class="search" @submit.prevent="filterVideos">
+          <input v-model="search" placeholder="搜索标题或 BV 号" aria-label="搜索标题或 BV 号" type="search" />
+          <button class="secondary">搜索</button>
+        </form>
+        <p v-if="listError" class="notice error" role="alert">{{ listError }} <button class="text-button" @click="loadVideos(listing.page)">重试</button></p>
+        <div v-else-if="listLoading && !listing.items.length" class="empty" role="status">正在加载视频…</div>
+        <div v-else-if="!listing.items.length" class="empty">
+          <span class="empty-icon" aria-hidden="true">▶</span>
+          <h2>{{ query ? '没有匹配的视频' : creator.syncedAt ? '没有公开视频' : '投稿列表为空' }}</h2>
+          <p v-if="!creator.syncedAt && creator.status === 'idle'">同步后，即可浏览投稿并选取视频进行 AI 解析。</p>
+        </div>
+        <div v-else class="grid" :aria-busy="listLoading">
+          <article v-for="item in listing.items" :key="item.bvid" class="card">
+            <a class="cover" :href="videoURL(item)" target="_blank" rel="noopener noreferrer" :aria-label="`在 B 站打开 ${item.title}`">
+              <span aria-hidden="true">▶</span>
+              <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
+              <small v-if="item.length">{{ item.length }}</small>
+            </a>
+            <div class="card-body">
+              <a class="video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+              <div class="card-footer">
+                <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
+                <button class="text-button" @click="openAnalysis(item)">AI 解析</button>
+              </div>
+            </div>
+          </article>
+        </div>
+        <nav v-if="listing.pages > 1" class="pagination" aria-label="视频分页">
+          <button class="secondary" :disabled="listing.page === 1 || listLoading" @click="loadVideos(listing.page - 1)">上一页</button>
+          <span>{{ listing.page }} / {{ listing.pages }} 页</span>
+          <button class="secondary" :disabled="listing.page === listing.pages || listLoading" @click="loadVideos(listing.page + 1)">下一页</button>
+        </nav>
+      </template>
+    </main>
+  </div>
+
+  <dialog ref="dialog" aria-labelledby="analysis-title" @close="closeAnalysis">
+    <div v-if="selected" class="dialog-body">
+      <div class="dialog-heading">
+        <h2 id="analysis-title">AI 解析</h2>
+        <form method="dialog"><button class="secondary" aria-label="关闭解析窗口">关闭</button></form>
+      </div>
+      <p class="analysis-title">{{ selected.title }}</p>
+      <p v-if="!aiConfigured" class="notice">请在后端配置 <code>AI_BASE_URL</code> 和 <code>AI_MODEL</code>，再重启服务。</p>
+      <form class="analysis-form" @submit.prevent="analyze">
+        <label for="transcript">字幕或文字稿（可选）</label>
+        <textarea id="transcript" v-model="transcript" rows="5" maxlength="20000" placeholder="留空时，使用视频标题和简介。" />
+        <button class="primary" :disabled="!aiConfigured || analyzing">{{ analyzing ? '正在解析…' : '开始解析' }}</button>
+      </form>
+      <p v-if="analysisError" class="notice error" role="alert">{{ analysisError }}</p>
+      <section v-if="result" class="analysis-result" aria-live="polite">
+        <h3>解析结果 <small>{{ result.model }}</small></h3>
+        <p>{{ result.output }}</p>
+      </section>
+    </div>
+  </dialog>
+</template>
