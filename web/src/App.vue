@@ -9,6 +9,10 @@ const connectionError = ref('')
 const queue = ref(null)
 const queueUpdating = ref(false)
 const queueError = ref('')
+const importInput = ref(null)
+const importing = ref(false)
+const importError = ref('')
+const importMessage = ref('')
 const syncError = ref('')
 const listError = ref('')
 const listLoading = ref(false)
@@ -85,6 +89,29 @@ async function toggleQueue() {
   } finally {
     queueRevision++
     queueUpdating.value = false
+  }
+  refreshCreators()
+}
+
+async function importVideos(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (!file || importing.value) return
+  importing.value = true
+  importError.value = ''
+  importMessage.value = ''
+  try {
+    const result = await request('/videos/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/csv' },
+      body: file,
+      signal: AbortSignal.timeout(90000),
+    })
+    importMessage.value = `已导入 ${result.imported} 条视频。`
+  } catch (error) {
+    importError.value = error.message
+  } finally {
+    importing.value = false
   }
   refreshCreators()
 }
@@ -186,6 +213,10 @@ onUnmounted(() => {
   <header class="topbar">
     <div class="wordmark"><span class="mark" aria-hidden="true">▶</span> Bili2Wish</div>
     <div class="topbar-controls">
+      <button class="secondary" :disabled="importing || connection !== 'ready'" @click="importInput.click()">
+        {{ importing ? '正在导入…' : '导入视频数据' }}
+      </button>
+      <input ref="importInput" type="file" accept=".csv,text/csv" hidden @change="importVideos" />
       <a class="secondary export-link" href="/api/videos/export" download>导出视频数据</a>
       <span class="service-status" :class="{ enabled: aiConfigured }">
         AI {{ aiConfigured ? '已配置' : '未配置' }}
@@ -228,6 +259,8 @@ onUnmounted(() => {
 
       <p v-if="connectionError" class="notice error" role="alert">连接后端失败。{{ connectionError }}</p>
       <p v-if="queueError" class="notice error" role="alert">{{ queueError }}</p>
+      <p v-if="importError" class="notice error" role="alert">{{ importError }}</p>
+      <p v-if="importMessage" class="notice" role="status">{{ importMessage }}</p>
       <p v-if="syncError || creator?.error" class="notice error" role="alert">{{ syncError || creator.error }}</p>
       <div v-if="creator?.status === 'running' || creator?.status === 'paused'" class="notice progress" role="status">
         <span v-if="creator.status === 'paused'">同步已暂停<span v-if="creator.total"> · 已读取 {{ creator.fetched }} / {{ creator.total }} 个视频</span></span>

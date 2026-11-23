@@ -9,6 +9,8 @@ import (
 	"unicode"
 )
 
+var videoCSVColumns = []string{"uid", "bvid", "title", "description", "pic", "author", "length", "created"}
+
 func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 	creators := a.catalog.status()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -19,7 +21,7 @@ func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writer := csv.NewWriter(w)
-	if err := writer.Write([]string{"uid", "bvid", "title", "description", "pic", "author", "length", "created"}); err != nil {
+	if err := writer.Write(videoCSVColumns); err != nil {
 		log.Printf("write video CSV: %v", err)
 		return
 	}
@@ -42,7 +44,7 @@ func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 
 func csvText(value string) string {
 	trimmed := strings.TrimLeftFunc(value, unicode.IsSpace)
-	if trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0])) {
+	if strings.HasPrefix(value, "'") || (trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0]))) {
 		// Spreadsheet apps can interpret untrusted text in CSV cells as formulas.
 		return "'" + value
 	}

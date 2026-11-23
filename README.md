@@ -51,6 +51,7 @@ npm run dev
 - 在视频卡片上点击「识别游戏」后，AI 根据已同步的视频标题判断对应的游戏。标题线索不足或无法确定主要游戏时，页面显示「无法仅凭标题判断」。
 - AI 密钥只在后端使用。页面显示 AI 配置状态和识别结果。
 - 顶栏的「导出视频数据」会把所有已完成同步的投稿下载为 UTF-8 CSV，每行包含所属 UP 主 UID。`created` 为 Unix 时间戳（秒）。在表格软件中导入时，将 `uid` 列设为文本可保留完整数字。
+- 「导入视频数据」接受本系统导出的 CSV。请先在目标部署配置表内的 UP 主 UID，并等对应同步任务结束。导入按 UID 和 BV 号更新或新增视频，其余视频继续保留。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -61,4 +62,5 @@ npm run dev
 | POST | `/api/creators/{uid}/sync` | 将 UP 主加入同步队列 |
 | GET | `/api/creators/{uid}/videos?page=1&q=` | 分页浏览投稿，支持标题或 BV 号搜索 |
 | GET | `/api/videos/export` | 下载所有已同步投稿的 CSV |
+| POST | `/api/videos/import` | 上传 CSV 文件正文并合并视频数据 |
 | POST | `/api/analyze` | 传 `uid` 和 `bvid` 识别已同步视频对应的游戏，返回 `game`（无法判断时为 `null`）和 `model` |
