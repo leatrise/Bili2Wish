@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"path"
@@ -31,10 +32,11 @@ type video struct {
 }
 
 type bilibiliClient struct {
-	http      *http.Client
-	base      string
-	pageDelay time.Duration
-	cookies   []*http.Cookie
+	http       *http.Client
+	base       string
+	pageDelay  time.Duration
+	pageJitter time.Duration
+	cookies    []*http.Cookie
 }
 
 func newBilibiliClient(cookieHeader string) (bilibiliClient, error) {
@@ -45,7 +47,9 @@ func newBilibiliClient(cookieHeader string) (bilibiliClient, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-		base: "https://api.bilibili.com", pageDelay: 600 * time.Millisecond,
+		base:       "https://api.bilibili.com",
+		pageDelay:  2 * time.Second,
+		pageJitter: 500 * time.Millisecond,
 	}
 	if cookieHeader = strings.TrimSpace(cookieHeader); cookieHeader == "" {
 		return b, nil
@@ -174,7 +178,8 @@ func (b bilibiliClient) videos(ctx context.Context, uid string, progress func(in
 		if len(videos) > total || len(result.List.Videos) == 0 {
 			return nil, fmt.Errorf("投稿列表不完整（收到 %d 条，上游报告 %d 条），请重新同步", len(videos), total)
 		}
-		timer := time.NewTimer(b.pageDelay)
+		delay := b.pageDelay + rand.N(2*b.pageJitter+1) - b.pageJitter
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
