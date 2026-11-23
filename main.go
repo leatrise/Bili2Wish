@@ -76,6 +76,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/creators/{uid}/videos", a.listVideos)
 	mux.HandleFunc("GET /api/videos/export", a.exportVideos)
 	mux.HandleFunc("POST /api/videos/import", a.importVideos)
+	mux.HandleFunc("POST /api/videos/merge", a.mergeVideos)
 	mux.HandleFunc("POST /api/analyze", a.identifyGame)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "接口不存在")
@@ -148,12 +149,20 @@ func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 	pages := max(1, (len(videos)+pageSize-1)/pageSize)
 	page = min(page, pages)
 	start := (page - 1) * pageSize
-	items := videos[start:min(start+pageSize, len(videos))]
+	items := make([]videoRow, 0, pageSize)
+	links := a.catalog.videoLinks()
+	for _, item := range videos[start:min(start+pageSize, len(videos))] {
+		row := videoRow{video: item}
+		if target, merged := links[videoKey{r.PathValue("uid"), item.BVID}]; merged {
+			row.Status, row.MergedInto = "merged", &target
+		}
+		items = append(items, row)
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Items []video `json:"items"`
-		Page  int     `json:"page"`
-		Pages int     `json:"pages"`
-		Count int     `json:"count"`
+		Items []videoRow `json:"items"`
+		Page  int        `json:"page"`
+		Pages int        `json:"pages"`
+		Count int        `json:"count"`
 	}{items, page, pages, len(videos)})
 }
 

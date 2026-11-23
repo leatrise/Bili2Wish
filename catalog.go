@@ -34,6 +34,7 @@ type catalog struct {
 	creators []*creator
 	byUID    map[string]*creator
 	dir      string
+	links    map[videoKey]videoKey
 }
 
 func openCatalog(dir, configured string) (*catalog, error) {

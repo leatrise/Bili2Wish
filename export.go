@@ -4,15 +4,18 @@ import (
 	"encoding/csv"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 )
 
-var videoCSVColumns = []string{"uid", "bvid", "title", "description", "pic", "author", "length", "created"}
+var baseVideoCSVColumns = []string{"uid", "bvid", "title", "description", "pic", "author", "length", "created"}
+var videoCSVColumns = slices.Concat(baseVideoCSVColumns, []string{"status", "merged_into_uid", "merged_into_bvid"})
 
 func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 	creators := a.catalog.status()
+	links := a.catalog.videoLinks()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="bili2wish-videos.csv"`)
 	w.Header().Set("Cache-Control", "no-store")
@@ -27,9 +30,15 @@ func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 	}
 	for _, entry := range creators {
 		for _, item := range entry.videos {
+			status := ""
+			target, merged := links[videoKey{entry.UID, item.BVID}]
+			if merged {
+				status = "merged"
+			}
 			if err := writer.Write([]string{
 				entry.UID, csvText(item.BVID), csvText(item.Title), csvText(item.Description),
 				csvText(item.Cover), csvText(item.Author), csvText(item.Duration), strconv.FormatInt(item.PublishedAt, 10),
+				status, target.UID, csvText(target.BVID),
 			}); err != nil {
 				log.Printf("write video CSV: %v", err)
 				return

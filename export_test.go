@@ -24,9 +24,9 @@ func TestExportVideosCSV(t *testing.T) {
 	data, hadBOM := strings.CutPrefix(w.Body.String(), "\uFEFF")
 	rows, err := csv.NewReader(strings.NewReader(data)).ReadAll()
 	want := [][]string{
-		{"uid", "bvid", "title", "description", "pic", "author", "length", "created"},
-		{"123", "BVfirst", "视频一", description, "https://example.test/cover", "作者", "10:20", "1760000000"},
-		{"456", "BVsecond", "'=1+1", "", "", "", "", "0"},
+		{"uid", "bvid", "title", "description", "pic", "author", "length", "created", "status", "merged_into_uid", "merged_into_bvid"},
+		{"123", "BVfirst", "视频一", description, "https://example.test/cover", "作者", "10:20", "1760000000", "", "", ""},
+		{"456", "BVsecond", "'=1+1", "", "", "", "", "0", "", "", ""},
 	}
 	if !hadBOM || err != nil || !reflect.DeepEqual(rows, want) {
 		t.Fatalf("unexpected CSV rows: BOM %v, rows %v, error %v", hadBOM, rows, err)

@@ -50,6 +50,10 @@ func openSyncQueue(c *catalog, bili bilibiliClient) (*syncQueue, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("读取同步队列: %w", err)
 	}
+	if err := c.loadLinks(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("读取视频合并关系: %w", err)
+	}
 
 	c.mu.Lock()
 	q.dispatchLocked()
