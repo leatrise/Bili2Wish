@@ -74,6 +74,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("PUT /api/queue", a.setQueuePaused)
 	mux.HandleFunc("POST /api/creators/{uid}/sync", a.startSync)
 	mux.HandleFunc("GET /api/creators/{uid}/videos", a.listVideos)
+	mux.HandleFunc("GET /api/creators/{uid}/videos/{bvid}", a.getVideo)
 	mux.HandleFunc("GET /api/creators/{uid}/video-ids", a.listVideoIDs)
 	mux.HandleFunc("GET /api/videos/export", a.exportVideos)
 	mux.HandleFunc("POST /api/videos/import", a.importVideos)
@@ -85,6 +86,9 @@ func (a app) handler(webDir string) http.Handler {
 		writeError(w, http.StatusNotFound, "接口不存在")
 	})
 	if _, err := os.Stat(filepath.Join(webDir, "index.html")); err == nil {
+		mux.HandleFunc("GET /videos/{uid}/{bvid}", func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFile(w, r, filepath.Join(webDir, "index.html"))
+		})
 		mux.HandleFunc("GET /collections/{id}", func(w http.ResponseWriter, r *http.Request) {
 			if id, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err != nil || id <= 0 {
 				http.NotFound(w, r)
@@ -160,14 +164,11 @@ func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]videoRow,
 	rows := make([]videoRow, 0, len(entry.videos))
 	seen := map[int64]bool{}
 	for _, item := range entry.videos {
-		row := videoRow{video: item, UID: uid}
 		key := videoKey{uid, item.BVID}
-		if target, merged := c.links[key]; merged {
-			row.Status, row.MergedInto = "merged", &target
-			key = target
+		row := c.videoRowLocked(key, item)
+		if row.MergedInto != nil {
+			key = *row.MergedInto
 		}
-		row.CollectionID = c.collections[key]
-		row.CollectionTitle = c.collectionTitles[row.CollectionID]
 		main := mainVideos[key]
 		if query != "" && !videoMatches(item, query) && !videoMatches(main, query) && !strings.Contains(strings.ToLower(row.CollectionTitle), query) {
 			continue
@@ -186,6 +187,20 @@ func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]videoRow,
 		rows = append(rows, row)
 	}
 	return rows, true
+}
+
+func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
+	key := videoKey{r.PathValue("uid"), r.PathValue("bvid")}
+	c := a.catalog
+	c.mu.RLock()
+	item, found := c.findVideoLocked(key)
+	row := c.videoRowLocked(key, item)
+	c.mu.RUnlock()
+	if !found {
+		writeError(w, http.StatusNotFound, "找不到该视频的本地投稿记录")
+		return
+	}
+	writeJSON(w, http.StatusOK, row)
 }
 
 func videoMatches(item video, query string) bool {

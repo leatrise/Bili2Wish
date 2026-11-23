@@ -31,7 +31,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := open(dir)
-	a.catalog.byUID["123"].videos = []video{{BVID: "BVone", Cover: "https://example.test/first"}, {BVID: "BVtwo"}, {BVID: "BVthree"}}
+	a.catalog.byUID["123"].videos = []video{{BVID: "BVone", Title: "第一条", Description: "视频简介", Cover: "https://example.test/first"}, {BVID: "BVtwo"}, {BVID: "BVthree"}}
 	a.catalog.byUID["456"].videos = []video{{BVID: "BVmain", Cover: "https://example.test/main-cover"}}
 	for _, entry := range a.catalog.creators {
 		if err := a.catalog.save(entry.UID, snapshot{SyncedAt: time.Now(), Videos: entry.videos}); err != nil {
@@ -80,6 +80,16 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	if page := request(reopened, "GET", "/collections/"+strconv.FormatInt(id, 10), "", 200); !strings.Contains(page, "Bili2Wish") {
 		t.Fatalf("collection permalink did not serve the frontend: %s", page)
 	}
+	if page := request(reopened, "GET", "/videos/123/BVone", "", 200); !strings.Contains(page, "Bili2Wish") {
+		t.Fatalf("video permalink did not serve the frontend: %s", page)
+	}
+	var detail videoRow
+	body = request(reopened, "GET", "/api/creators/123/videos/BVone", "", 200)
+	if err := json.Unmarshal([]byte(body), &detail); err != nil || detail.Title != "第一条" || detail.Description != "视频简介" ||
+		detail.UID != "123" || detail.CollectionID != id || detail.MergedInto == nil {
+		t.Fatalf("video detail lost metadata or collection information: %s", body)
+	}
+	request(reopened, "GET", "/api/creators/456/videos/BVone", "", 404)
 	request(reopened, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVtwo"}],"target":{"uid":"123","bvid":"BVone"},"title":"第一条为主"}`, 200)
 	var collection videoCollection
 	body = request(reopened, "GET", collectionURL, "", 200)

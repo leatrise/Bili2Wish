@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { videoDetailURL } from './videoLinks'
 
 const props = defineProps({ id: { type: String, required: true } })
 const collection = ref(null)
@@ -8,7 +9,6 @@ const error = ref('')
 const updatingMain = ref(false)
 const controller = new AbortController()
 const title = computed(() => collection.value?.title || `合集 #${props.id}`)
-const videoURL = (item) => `https://www.bilibili.com/video/${encodeURIComponent(item.bvid)}/`
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 
 async function request(suffix = '', options = {}) {
@@ -64,25 +64,25 @@ onUnmounted(() => controller.abort())
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <div v-if="collection" class="playlist-layout">
       <aside class="playlist-overview">
-        <a class="playlist-art" :href="videoURL(collection.main)" target="_blank" rel="noopener noreferrer" aria-label="在 B 站观看主视频">
+        <a class="playlist-art" :href="videoDetailURL(collection.main)" aria-label="查看主视频详情">
           <span aria-hidden="true">▶</span>
           <img v-if="collection.cover" :key="collection.cover" :src="collection.cover" alt="" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
         </a>
         <h1>{{ title }}</h1>
         <p class="muted">{{ collection.items.length }} 个视频</p>
-        <a class="primary home-link watch-button" :href="videoURL(collection.main)" target="_blank" rel="noopener noreferrer">观看主视频</a>
+        <a class="primary home-link watch-button" :href="videoDetailURL(collection.main)">查看主视频</a>
       </aside>
 
       <ol class="playlist-list" aria-label="合集视频">
         <li v-for="(item, index) in collection.items" :key="`${item.uid}:${item.bvid}`" class="playlist-row">
           <span class="playlist-position" aria-hidden="true">{{ index + 1 }}</span>
-          <a class="playlist-thumbnail" :href="videoURL(item)" target="_blank" rel="noopener noreferrer" :aria-label="`观看 ${item.title}`">
+          <a class="playlist-thumbnail" :href="videoDetailURL(item)" :aria-label="`查看 ${item.title}`">
             <span aria-hidden="true">▶</span>
             <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
             <span v-if="item.length" class="playlist-duration">{{ item.length }}</span>
           </a>
           <div class="playlist-video">
-            <a class="playlist-video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+            <a class="playlist-video-title" :href="videoDetailURL(item)">{{ item.title }}</a>
             <p class="muted playlist-meta">
               <span v-if="index === 0" class="main-label">主视频</span>
               <span>{{ item.author || item.bvid }}</span>

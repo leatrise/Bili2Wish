@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { videoDetailURL } from './videoLinks'
 
 const creators = ref([])
 const uid = ref('')
@@ -58,7 +59,6 @@ let queueRevision = 0
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const label = (entry) => entry.label || `UID ${entry.uid}`
-const videoURL = (item) => `https://www.bilibili.com/video/${encodeURIComponent(item.bvid)}/`
 const collectionURL = (item) => `/collections/${item.collectionId}`
 const selectionKey = (item) => `${item.uid || uid.value}:${item.bvid}`
 const decodeSelection = (key) => ({ uid: key.slice(0, key.indexOf(':')), bvid: key.slice(key.indexOf(':') + 1) })
@@ -450,7 +450,7 @@ onUnmounted(() => {
         </div>
         <div v-else class="grid" :aria-busy="listLoading">
           <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }">
-            <a class="cover" :href="item.collectionSize ? collectionURL(item) : videoURL(item)" :target="item.collectionSize ? undefined : '_blank'" rel="noopener noreferrer" :aria-label="item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `在 B 站打开 ${item.title}`" @click="openCollectionCard($event, item)">
+            <a class="cover" :href="item.collectionSize ? collectionURL(item) : videoDetailURL(item)" :aria-label="item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `查看 ${item.title}`" @click="openCollectionCard($event, item)">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
               <small v-if="item.collectionSize">合集 · {{ item.collectionSize }} 个视频</small>
@@ -458,11 +458,11 @@ onUnmounted(() => {
             </a>
             <div class="card-body">
               <a v-if="item.collectionSize" class="video-title collection-title" :href="collectionURL(item)" @click="openCollectionCard($event, item)">{{ item.collectionTitle || item.title }}</a>
-              <a v-else class="video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+              <a v-else class="video-title" :href="videoDetailURL(item)">{{ item.title }}</a>
               <span class="muted">{{ item.collectionSize ? '主视频 ' : '' }}{{ item.mergedInto && item.collectionSize ? item.mergedInto.bvid : item.bvid }}</span>
               <div v-if="item.collectionId && !item.collectionSize" class="muted">
                 <span>{{ item.collectionTitle || `集合 #${item.collectionId}` }}</span>
-                <span v-if="item.mergedInto"> · 已合并到 <a :href="videoURL(item.mergedInto)" target="_blank" rel="noopener noreferrer">{{ item.mergedInto.bvid }}</a></span>
+                <span v-if="item.mergedInto"> · 已合并到 <a :href="videoDetailURL(item.mergedInto)">{{ item.mergedInto.bvid }}</a></span>
                 <span v-else> · 主视频</span>
                 <div v-if="item.mergedInto"><button class="text-button" :disabled="changingMain" @click="makeMainVideo(item)">设为主视频</button></div>
               </div>
@@ -519,10 +519,10 @@ onUnmounted(() => {
       </div>
       <p v-if="collectionError" class="notice error" role="alert">{{ collectionError }}</p>
       <ul v-else-if="openedCollection" class="collection-members">
-        <li><a :href="videoURL(openedCollection.main)" target="_blank" rel="noopener noreferrer">{{ openedCollection.main.bvid }}</a> · 主视频</li>
+        <li><a :href="videoDetailURL(openedCollection.main)">{{ openedCollection.main.bvid }}</a> · 主视频</li>
         <li v-for="member in openedCollection.members" :key="selectionKey(member)">
           <label v-if="multiSelect" class="muted"><input v-model="mergeSelection" type="checkbox" :value="selectionKey(member)" :aria-label="`选择 ${member.bvid} 以合并`" /> 选择</label>
-          <a :href="videoURL(member)" target="_blank" rel="noopener noreferrer">{{ member.bvid }}</a>
+          <a :href="videoDetailURL(member)">{{ member.bvid }}</a>
           <button class="text-button" :disabled="changingMain" @click="makeMainVideo({ ...member, collectionId: openedCollection.id })">设为主视频</button>
         </li>
       </ul>

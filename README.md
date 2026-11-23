@@ -55,6 +55,7 @@ npm run dev
 - 点击「多选」后，可以勾选投稿、「本页全选」或「选择全部搜索结果」。勾选至少两条后点击「编组」并输入集合标题。第一条勾选的投稿成为主视频，集合封面取自主视频。也可以点击「合并到已有视频」，指定目标 UP 主和 BV 号。源视频标记为 `merged`，多个源视频可以指向同一个主视频。合并整组时，原成员跟随到最终主视频。合并关系和集合标题保存在 SQLite，导出 CSV 携带 `status`、`merged_into_uid` 和 `merged_into_bvid`，导入时可恢复关系。
 - 视频集合拥有独立的 ID。成员卡片上的「设为主视频」会更换主视频并沿用原集合 ID。两组相互合并时保留目标集合的 ID。CSV 的 `collection_id`、`collection_title` 和主视频字段可以恢复合集及封面。导入时沿用已有合集的 ID，恢复新合集时优先保留文件中的 ID，遇到目标库已使用的 ID 会分配新 ID。旧版 CSV 仍可导入。
 - 默认视频列表和搜索结果都按合集展示。点击封面或标题进入 `/collections/{id}` 的合集详情页，左侧显示合集信息，右侧列出视频。主视频排在首位，其余成员按发布时间倒序排列。
+- 视频卡片和合集成员会打开 `/videos/{uid}/{bvid}` 的站内详情，显示同步到的简介、作者、发布时间、时长和合集归属。详情内的「在 B 站播放」链接可打开原视频播放页。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -68,5 +69,6 @@ npm run dev
 | POST | `/api/videos/import` | 上传 CSV 文件正文并合并视频数据 |
 | POST | `/api/videos/merge` | 传 `sources` 数组和 `target` 对象为视频建立合并关系，每项包含 `uid` 和 `bvid` |
 | GET | `/api/video-collections/{id}` | 查询集合的主视频和成员标识 |
+| GET | `/api/creators/{uid}/videos/{bvid}` | 查询一条已同步视频的详情 |
 | PUT | `/api/video-collections/{id}/main` | 传成员的 `uid` 和 `bvid` 以更换主视频 |
 | POST | `/api/analyze` | 传 `uid` 和 `bvid` 识别已同步视频对应的游戏，返回 `game`（无法判断时为 `null`）和 `model` |

@@ -32,9 +32,29 @@ func (c *catalog) videoLinks() map[videoKey]videoKey {
 	return maps.Clone(c.links)
 }
 
+func (c *catalog) findVideoLocked(key videoKey) (video, bool) {
+	if entry := c.byUID[key.UID]; entry != nil {
+		if i := slices.IndexFunc(entry.videos, func(item video) bool { return item.BVID == key.BVID }); i >= 0 {
+			return entry.videos[i], true
+		}
+	}
+	return video{}, false
+}
+
 func (c *catalog) hasVideoLocked(key videoKey) bool {
-	entry := c.byUID[key.UID]
-	return entry != nil && slices.ContainsFunc(entry.videos, func(item video) bool { return item.BVID == key.BVID })
+	_, found := c.findVideoLocked(key)
+	return found
+}
+
+func (c *catalog) videoRowLocked(key videoKey, item video) videoRow {
+	row := videoRow{video: item, UID: key.UID}
+	if target, merged := c.links[key]; merged {
+		row.Status, row.MergedInto = "merged", &target
+		key = target
+	}
+	row.CollectionID = c.collections[key]
+	row.CollectionTitle = c.collectionTitles[row.CollectionID]
+	return row
 }
 
 // Flatten groups to their final main video while rejecting cycles.
