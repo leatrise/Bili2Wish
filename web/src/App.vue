@@ -19,7 +19,6 @@ const statusLabel = { idle: '待同步', running: '同步中', ready: '已同步
 
 const dialog = ref(null)
 const selected = ref(null)
-const transcript = ref('')
 const result = ref(null)
 const analysisError = ref('')
 const analyzing = ref(false)
@@ -113,7 +112,6 @@ function filterVideos() {
 
 function openAnalysis(item) {
   selected.value = { ...item, uid: uid.value }
-  transcript.value = ''
   result.value = null
   analysisError.value = ''
   dialog.value.showModal()
@@ -136,7 +134,7 @@ async function analyze() {
     const data = await request('/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid: selected.value.uid, bvid: selected.value.bvid, transcript: transcript.value }),
+      body: JSON.stringify({ uid: selected.value.uid, bvid: selected.value.bvid }),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(100000)]),
     })
     if (!controller.signal.aborted) result.value = data
@@ -218,7 +216,7 @@ onUnmounted(() => {
         <div v-else-if="!listing.items.length" class="empty">
           <span class="empty-icon" aria-hidden="true">▶</span>
           <h2>{{ query ? '没有匹配的视频' : creator.syncedAt ? '没有公开视频' : '投稿列表为空' }}</h2>
-          <p v-if="!creator.syncedAt && creator.status === 'idle'">同步后，即可浏览投稿并选取视频进行 AI 解析。</p>
+          <p v-if="!creator.syncedAt && creator.status === 'idle'">同步后，即可选取视频，根据标题识别游戏。</p>
         </div>
         <div v-else class="grid" :aria-busy="listLoading">
           <article v-for="item in listing.items" :key="item.bvid" class="card">
@@ -231,7 +229,7 @@ onUnmounted(() => {
               <a class="video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
               <div class="card-footer">
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
-                <button class="text-button" @click="openAnalysis(item)">AI 解析</button>
+                <button class="text-button" @click="openAnalysis(item)">识别游戏</button>
               </div>
             </div>
           </article>
@@ -248,20 +246,16 @@ onUnmounted(() => {
   <dialog ref="dialog" aria-labelledby="analysis-title" @close="closeAnalysis">
     <div v-if="selected" class="dialog-body">
       <div class="dialog-heading">
-        <h2 id="analysis-title">AI 解析</h2>
-        <form method="dialog"><button class="secondary" aria-label="关闭解析窗口">关闭</button></form>
+        <h2 id="analysis-title">识别游戏</h2>
+        <form method="dialog"><button class="secondary" aria-label="关闭游戏识别窗口">关闭</button></form>
       </div>
       <p class="analysis-title">{{ selected.title }}</p>
       <p v-if="!aiConfigured" class="notice">请在后端配置 <code>AI_BASE_URL</code> 和 <code>AI_MODEL</code>，再重启服务。</p>
-      <form class="analysis-form" @submit.prevent="analyze">
-        <label for="transcript">字幕或文字稿（可选）</label>
-        <textarea id="transcript" v-model="transcript" rows="5" maxlength="20000" placeholder="留空时，使用视频标题和简介。" />
-        <button class="primary" :disabled="!aiConfigured || analyzing">{{ analyzing ? '正在解析…' : '开始解析' }}</button>
-      </form>
+      <button class="primary" :disabled="!aiConfigured || analyzing" @click="analyze">{{ analyzing ? '正在识别…' : '开始识别' }}</button>
       <p v-if="analysisError" class="notice error" role="alert">{{ analysisError }}</p>
       <section v-if="result" class="analysis-result" aria-live="polite">
-        <h3>解析结果 <small>{{ result.model }}</small></h3>
-        <p>{{ result.output }}</p>
+        <h3>识别结果 <small>{{ result.model }}</small></h3>
+        <p>{{ result.game ?? '无法仅凭标题判断' }}</p>
       </section>
     </div>
   </dialog>

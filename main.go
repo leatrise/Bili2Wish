@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 type app struct {
@@ -68,7 +67,7 @@ func (a app) handler(webDir string) http.Handler {
 	})
 	mux.HandleFunc("POST /api/creators/{uid}/sync", a.startSync)
 	mux.HandleFunc("GET /api/creators/{uid}/videos", a.listVideos)
-	mux.HandleFunc("POST /api/analyze", a.analyze)
+	mux.HandleFunc("POST /api/analyze", a.identifyGame)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "接口不存在")
 	})
@@ -128,35 +127,32 @@ func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 	}{items, page, pages, len(videos)})
 }
 
-func (a app) analyze(w http.ResponseWriter, r *http.Request) {
+func (a app) identifyGame(w http.ResponseWriter, r *http.Request) {
 	if a.ai.endpoint == "" {
 		writeError(w, http.StatusServiceUnavailable, "请先配置 AI 服务")
 		return
 	}
 	var input struct {
-		UID        string `json:"uid"`
-		BVID       string `json:"bvid"`
-		Transcript string `json:"transcript"`
+		UID  string `json:"uid"`
+		BVID string `json:"bvid"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.UID == "" || input.BVID == "" {
-		writeError(w, http.StatusBadRequest, "请提供有效的 UID、BV 号和可选字幕")
-		return
-	}
-	input.Transcript = strings.TrimSpace(input.Transcript)
-	if utf8.RuneCountInString(input.Transcript) > 20000 {
-		writeError(w, http.StatusBadRequest, "字幕或文字稿最多 20,000 字符")
+		writeError(w, http.StatusBadRequest, "请提供有效的 UID 和 BV 号")
 		return
 	}
 	videos, _ := a.catalog.videos(input.UID)
 	for _, item := range videos {
 		if item.BVID == input.BVID {
-			output, err := a.ai.analyze(r.Context(), item, input.Transcript)
+			game, err := a.ai.identifyGame(r.Context(), item.Title)
 			if err != nil {
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]string{"output": output, "model": a.ai.model})
+			writeJSON(w, http.StatusOK, struct {
+				Game  *string `json:"game"`
+				Model string  `json:"model"`
+			}{Game: game, Model: a.ai.model})
 			return
 		}
 	}
