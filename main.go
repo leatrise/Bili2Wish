@@ -123,28 +123,80 @@ func (a app) setQueuePaused(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
-func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]video, bool) {
-	videos, ok := a.catalog.videos(r.PathValue("uid"))
-	if !ok {
+func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]videoRow, bool) {
+	uid := r.PathValue("uid")
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	c := a.catalog
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	entry := c.byUID[uid]
+	if entry == nil {
 		writeError(w, http.StatusNotFound, "UP 主未配置")
 		return nil, false
 	}
-	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	if query == "" {
-		return videos, true
-	}
-	filtered := []video{}
-	for _, item := range videos {
-		if strings.Contains(strings.ToLower(item.Title), query) || strings.Contains(strings.ToLower(item.BVID), query) {
-			filtered = append(filtered, item)
+	mainVideos := map[videoKey]video{}
+	memberCounts := map[videoKey]int{}
+	if query != "" && len(c.collections) != 0 {
+		for _, creator := range c.creators {
+			for _, item := range creator.videos {
+				key := videoKey{creator.UID, item.BVID}
+				if c.collections[key] != 0 {
+					mainVideos[key] = item
+				}
+			}
+		}
+		for _, main := range c.links {
+			memberCounts[main]++
 		}
 	}
-	return filtered, true
+	rows := make([]videoRow, 0, len(entry.videos))
+	seen := map[int64]bool{}
+	for _, item := range entry.videos {
+		row := videoRow{video: item, UID: uid}
+		key := videoKey{uid, item.BVID}
+		if target, merged := c.links[key]; merged {
+			row.Status, row.MergedInto = "merged", &target
+			key = target
+		}
+		row.CollectionID = c.collections[key]
+		row.CollectionTitle = c.collectionTitles[row.CollectionID]
+		if query != "" {
+			main := mainVideos[key]
+			if !videoMatches(item, query) && !videoMatches(main, query) && !strings.Contains(strings.ToLower(row.CollectionTitle), query) {
+				continue
+			}
+			if row.CollectionID != 0 {
+				if seen[row.CollectionID] {
+					continue
+				}
+				seen[row.CollectionID] = true
+				row.CollectionSize = 1 + memberCounts[key]
+				if main.BVID != "" {
+					row.video, row.UID = main, key.UID
+					row.Status, row.MergedInto = "", nil
+				}
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows, true
+}
+
+func videoMatches(item video, query string) bool {
+	return strings.Contains(strings.ToLower(item.Title), query) || strings.Contains(strings.ToLower(item.BVID), query)
 }
 
 func (a app) listVideoIDs(w http.ResponseWriter, r *http.Request) {
 	videos, ok := a.filteredVideos(w, r)
 	if !ok {
+		return
+	}
+	if r.URL.Query().Get("keys") == "1" {
+		keys := make([]videoKey, 0, len(videos))
+		for _, item := range videos {
+			keys = append(keys, videoKey{item.UID, item.BVID})
+		}
+		writeJSON(w, http.StatusOK, keys)
 		return
 	}
 	ids := make([]string, 0, len(videos))
@@ -172,20 +224,7 @@ func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 	pages := max(1, (len(videos)+pageSize-1)/pageSize)
 	page = min(page, pages)
 	start := (page - 1) * pageSize
-	items := make([]videoRow, 0, pageSize)
-	a.catalog.mu.RLock()
-	for _, item := range videos[start:min(start+pageSize, len(videos))] {
-		row := videoRow{video: item}
-		key := videoKey{r.PathValue("uid"), item.BVID}
-		if target, merged := a.catalog.links[key]; merged {
-			row.Status, row.MergedInto = "merged", &target
-			key = target
-		}
-		row.CollectionID = a.catalog.collections[key]
-		row.CollectionTitle = a.catalog.collectionTitles[row.CollectionID]
-		items = append(items, row)
-	}
-	a.catalog.mu.RUnlock()
+	items := videos[start:min(start+pageSize, len(videos))]
 	writeJSON(w, http.StatusOK, struct {
 		Items []videoRow `json:"items"`
 		Page  int        `json:"page"`

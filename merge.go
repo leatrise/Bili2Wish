@@ -18,6 +18,8 @@ type videoKey struct {
 
 type videoRow struct {
 	video
+	UID             string    `json:"uid"`
+	CollectionSize  int       `json:"collectionSize,omitempty"`
 	Status          string    `json:"status,omitempty"`
 	MergedInto      *videoKey `json:"mergedInto,omitempty"`
 	CollectionID    int64     `json:"collectionId,omitempty"`

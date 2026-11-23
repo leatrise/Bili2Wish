@@ -28,7 +28,7 @@ const multiSelect = ref(false)
 const selectingAll = ref(false)
 const selectionError = ref('')
 const selectedIDs = computed(() => new Set(mergeSelection.value))
-const pageSelected = computed(() => listing.value.items.length > 0 && listing.value.items.every((item) => selectedIDs.value.has(item.bvid)))
+const pageSelected = computed(() => listing.value.items.length > 0 && listing.value.items.every((item) => selectedIDs.value.has(selectionKey(item))))
 const mergeDialog = ref(null)
 const targetUID = ref('')
 const targetBVID = ref('')
@@ -38,6 +38,10 @@ const mergeError = ref('')
 const merging = ref(false)
 const changingMain = ref(false)
 const mainChangeError = ref('')
+const collectionDialog = ref(null)
+const openedCollection = ref(null)
+const collectionError = ref('')
+let collectionRequest
 
 const dialog = ref(null)
 const selected = ref(null)
@@ -55,6 +59,8 @@ const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const label = (entry) => entry.label || `UID ${entry.uid}`
 const videoURL = (item) => `https://www.bilibili.com/video/${encodeURIComponent(item.bvid)}/`
+const selectionKey = (item) => `${item.uid || uid.value}:${item.bvid}`
+const decodeSelection = (key) => ({ uid: key.slice(0, key.indexOf(':')), bvid: key.slice(key.indexOf(':') + 1) })
 
 async function request(path, options = {}) {
   const response = await fetch(`/api${path}`, { signal: AbortSignal.timeout(10000), ...options })
@@ -152,7 +158,7 @@ function toggleMultiSelect() {
 }
 
 function togglePageSelection() {
-  const pageIDs = new Set(listing.value.items.map((item) => item.bvid))
+  const pageIDs = new Set(listing.value.items.map(selectionKey))
   mergeSelection.value = pageSelected.value
     ? mergeSelection.value.filter((bvid) => !pageIDs.has(bvid))
     : [...new Set([...mergeSelection.value, ...pageIDs])]
@@ -171,11 +177,11 @@ async function selectSearchResults() {
   selectingAll.value = true
   selectionError.value = ''
   try {
-    const params = new URLSearchParams({ q: query.value })
-    const ids = await request(`/creators/${uid.value}/video-ids?${params}`, {
+    const params = new URLSearchParams({ q: query.value, keys: '1' })
+    const keys = await request(`/creators/${uid.value}/video-ids?${params}`, {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     })
-    if (selectAllRequest === controller) mergeSelection.value = [...new Set([...mergeSelection.value, ...ids])]
+    if (selectAllRequest === controller) mergeSelection.value = [...new Set([...mergeSelection.value, ...keys.map(selectionKey)])]
   } catch (error) {
     if (!controller.signal.aborted) selectionError.value = error.message
   } finally {
@@ -199,7 +205,7 @@ async function mergeVideos() {
   merging.value = true
   mergeError.value = ''
   try {
-    const sources = mergeSelection.value.map((bvid) => ({ uid: uid.value, bvid }))
+    const sources = mergeSelection.value.map(decodeSelection)
     const body = grouping.value
       ? { target: sources[0], sources: sources.slice(1), title: collectionTitle.value.trim() }
       : { sources, target: { uid: targetUID.value, bvid: targetBVID.value.trim() } }
@@ -225,13 +231,29 @@ async function makeMainVideo(item) {
     await request(`/video-collections/${item.collectionId}/main`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid: uid.value, bvid: item.bvid }),
+      body: JSON.stringify({ uid: item.uid || uid.value, bvid: item.bvid }),
     })
     await loadVideos(listing.value.page)
   } catch (error) {
     mainChangeError.value = error.message
   } finally {
     changingMain.value = false
+  }
+}
+
+async function openCollection(item) {
+  collectionRequest?.abort()
+  const controller = new AbortController()
+  collectionRequest = controller
+  openedCollection.value = null
+  collectionError.value = ''
+  collectionDialog.value.showModal()
+  try {
+    openedCollection.value = await request(`/video-collections/${item.collectionId}`, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+    })
+  } catch (error) {
+    if (!controller.signal.aborted) collectionError.value = error.message
   }
 }
 
@@ -274,7 +296,7 @@ function filterVideos() {
 }
 
 function openAnalysis(item) {
-  selected.value = { ...item, uid: uid.value }
+  selected.value = { ...item, uid: item.uid || uid.value }
   result.value = null
   analysisError.value = ''
   dialog.value.showModal()
@@ -317,6 +339,7 @@ onUnmounted(() => {
   window.clearInterval(pollTimer)
   listRequest?.abort()
   selectAllRequest?.abort()
+  collectionRequest?.abort()
   analysisRequest?.abort()
 })
 </script>
@@ -400,7 +423,7 @@ onUnmounted(() => {
 
       <template v-if="creator">
         <form v-if="creator.count" class="search" @submit.prevent="filterVideos">
-          <input v-model="search" placeholder="搜索标题或 BV 号" aria-label="搜索标题或 BV 号" type="search" />
+          <input v-model="search" placeholder="搜索视频、合集或 BV 号" aria-label="搜索视频、合集或 BV 号" type="search" />
           <button class="secondary">搜索</button>
         </form>
         <p v-if="listError" class="notice error" role="alert">{{ listError }} <button class="text-button" @click="loadVideos(listing.page)">重试</button></p>
@@ -411,23 +434,25 @@ onUnmounted(() => {
           <p v-if="!creator.syncedAt && creator.status === 'idle'">同步后，即可选取视频，根据标题识别游戏。</p>
         </div>
         <div v-else class="grid" :aria-busy="listLoading">
-          <article v-for="item in listing.items" :key="item.bvid" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(item.bvid) }">
+          <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }">
             <a class="cover" :href="videoURL(item)" target="_blank" rel="noopener noreferrer" :aria-label="`在 B 站打开 ${item.title}`">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
-              <small v-if="item.length">{{ item.length }}</small>
+              <small v-if="item.collectionSize">合集 · {{ item.collectionSize }} 个视频</small>
+              <small v-else-if="item.length">{{ item.length }}</small>
             </a>
             <div class="card-body">
-              <a class="video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
-              <span class="muted">{{ item.bvid }}</span>
-              <div v-if="item.collectionId" class="muted">
+              <button v-if="item.collectionSize" class="video-title collection-title" @click="openCollection(item)">{{ item.collectionTitle || item.title }}</button>
+              <a v-else class="video-title" :href="videoURL(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+              <span class="muted">{{ item.collectionSize ? '主视频 ' : '' }}{{ item.mergedInto && item.collectionSize ? item.mergedInto.bvid : item.bvid }}</span>
+              <div v-if="item.collectionId && !item.collectionSize" class="muted">
                 <span>{{ item.collectionTitle || `集合 #${item.collectionId}` }}</span>
                 <span v-if="item.mergedInto"> · 已合并到 <a :href="videoURL(item.mergedInto)" target="_blank" rel="noopener noreferrer">{{ item.mergedInto.bvid }}</a></span>
                 <span v-else> · 主视频</span>
                 <div v-if="item.mergedInto"><button class="text-button" :disabled="changingMain" @click="makeMainVideo(item)">设为主视频</button></div>
               </div>
               <div class="card-footer">
-                <label v-if="multiSelect" class="muted"><input v-model="mergeSelection" type="checkbox" :value="item.bvid" :aria-label="`选择 ${item.title} 以合并`" /> 选择</label>
+                <label v-if="multiSelect" class="muted"><input v-model="mergeSelection" type="checkbox" :value="selectionKey(item)" :aria-label="`选择 ${item.collectionTitle || item.title} 以合并`" /> 选择</label>
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
                 <button class="text-button" @click="openAnalysis(item)">识别游戏</button>
               </div>
@@ -453,7 +478,7 @@ onUnmounted(() => {
         <template v-if="grouping">
           <label for="collection-title">集合标题</label>
           <input id="collection-title" v-model="collectionTitle" maxlength="200" required />
-          <p class="muted">第一条勾选的视频 {{ mergeSelection[0] }} 将作为主视频和封面来源。</p>
+          <p v-if="mergeSelection.length" class="muted">第一条勾选的视频 {{ decodeSelection(mergeSelection[0]).bvid }} 将作为主视频和封面来源。</p>
         </template>
         <template v-else>
           <label for="merge-uid">主视频所属 UP 主</label>
@@ -468,6 +493,21 @@ onUnmounted(() => {
         </button>
       </form>
       <p v-if="mergeError" class="notice error" role="alert">{{ mergeError }}</p>
+    </div>
+  </dialog>
+
+  <dialog ref="collectionDialog" aria-labelledby="collection-view-title" @close="collectionRequest?.abort()">
+    <div class="dialog-body">
+      <div class="dialog-heading">
+        <h2 id="collection-view-title">{{ openedCollection?.title || '合集' }}</h2>
+        <form method="dialog"><button class="secondary">关闭</button></form>
+      </div>
+      <p v-if="collectionError" class="notice error" role="alert">{{ collectionError }}</p>
+      <ul v-else-if="openedCollection" class="collection-members">
+        <li><a :href="videoURL(openedCollection.main)" target="_blank" rel="noopener noreferrer">{{ openedCollection.main.bvid }}</a> · 主视频</li>
+        <li v-for="member in openedCollection.members" :key="selectionKey(member)"><a :href="videoURL(member)" target="_blank" rel="noopener noreferrer">{{ member.bvid }}</a></li>
+      </ul>
+      <p v-else class="muted" role="status">正在加载合集…</p>
     </div>
   </dialog>
 
