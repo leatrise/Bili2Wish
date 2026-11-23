@@ -13,7 +13,11 @@ import (
 
 var baseVideoCSVColumns = []string{"uid", "bvid", "title", "description", "pic", "author", "length", "created"}
 var linkVideoCSVColumns = slices.Concat(baseVideoCSVColumns, []string{"status", "merged_into_uid", "merged_into_bvid"})
-var videoCSVColumns = slices.Concat(linkVideoCSVColumns, []string{"collection_id", "collection_title"})
+var collectionVideoCSVColumns = slices.Concat(linkVideoCSVColumns, []string{"collection_id", "collection_title"})
+var videoCSVColumns = slices.Concat(collectionVideoCSVColumns, []string{
+	"game_status", "game", "game_search_title", "game_model",
+	"itad_query", "steam_term", "playstation_query", "nintendo_query",
+})
 
 func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 	c := a.catalog
@@ -23,7 +27,13 @@ func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 		creators = append(creators, *entry)
 	}
 	links, collections, titles := maps.Clone(c.links), maps.Clone(c.collections), maps.Clone(c.collectionTitles)
+	matches, err := a.gameMatchesForExport()
 	c.mu.RUnlock()
+	if err != nil {
+		log.Printf("read game matches for CSV: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法读取游戏识别结果")
+		return
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="bili2wish-videos.csv"`)
 	w.Header().Set("Cache-Control", "no-store")
@@ -39,7 +49,8 @@ func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 	for _, entry := range creators {
 		for _, item := range entry.videos {
 			status := ""
-			main := videoKey{entry.UID, item.BVID}
+			key := videoKey{entry.UID, item.BVID}
+			main := key
 			target, merged := links[main]
 			if merged {
 				status = "merged"
@@ -49,11 +60,22 @@ func (a app) exportVideos(w http.ResponseWriter, _ *http.Request) {
 			if id := collections[main]; id != 0 {
 				collectionID, collectionTitle = strconv.FormatInt(id, 10), csvText(titles[id])
 			}
+			var gameStatus, game, searchTitle, model string
+			var keys platformSearchKeys
+			if match, exists := matches[key]; exists && match.Title == item.Title {
+				gameStatus, model = "unknown", csvText(match.Model)
+				if match.Game != nil {
+					gameStatus, game, searchTitle = "identified", csvText(*match.Game), csvText(match.SearchTitle)
+					keys = match.PlatformKeys
+				}
+			}
 			if err := writer.Write([]string{
 				entry.UID, csvText(item.BVID), csvText(item.Title), csvText(item.Description),
 				csvText(item.Cover), csvText(item.Author), csvText(item.Duration), strconv.FormatInt(item.PublishedAt, 10),
 				status, target.UID, csvText(target.BVID),
 				collectionID, collectionTitle,
+				gameStatus, game, searchTitle, model,
+				csvText(keys.ITAD), csvText(keys.Steam), csvText(keys.PlayStation), csvText(keys.Nintendo),
 			}); err != nil {
 				log.Printf("write video CSV: %v", err)
 				return

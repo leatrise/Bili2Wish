@@ -16,13 +16,14 @@ const published = computed(() => {
 const platformLinks = computed(() => {
   const match = video.value?.gameMatch
   if (!match?.game) return []
-  const term = encodeURIComponent(match.searchTitle || match.game)
+  const keys = match.platformKeys
+  if (!keys) return []
   return [
-    { name: 'IsThereAnyDeal', url: `https://isthereanydeal.com/search/?q=${term}` },
-    { name: 'Steam', url: `https://store.steampowered.com/search/?term=${term}` },
-    { name: 'PlayStation Store（PS5）', url: `https://store.playstation.com/zh-hant-hk/search/${term}` },
-    { name: 'Nintendo Switch', url: `https://www.nintendo.com/us/search/?q=${term}&cat=gme` },
-  ]
+    { name: 'IsThereAnyDeal', key: keys.itad, url: `https://isthereanydeal.com/search/?q=${encodeURIComponent(keys.itad)}` },
+    { name: 'Steam', key: keys.steam, url: `https://store.steampowered.com/search/?term=${encodeURIComponent(keys.steam)}` },
+    { name: 'PlayStation Store（PS5）', key: keys.playStation, url: `https://store.playstation.com/zh-hant-hk/search/${encodeURIComponent(keys.playStation)}` },
+    { name: 'Nintendo Switch', key: keys.nintendo, url: `https://www.nintendo.com/us/search/?q=${encodeURIComponent(keys.nintendo)}&cat=gme` },
+  ].filter(({ key }) => key)
 })
 
 onMounted(async () => {
@@ -105,7 +106,7 @@ async function identifyGame() {
           <p v-if="identificationError" class="notice error" role="alert">{{ identificationError }}</p>
           <template v-if="video.gameMatch?.game">
             <p class="game-name">{{ video.gameMatch.game }}</p>
-            <nav class="platform-links" aria-label="平台搜索">
+            <nav v-if="platformLinks.length" class="platform-links" aria-label="平台搜索">
               <a v-for="platform in platformLinks" :key="platform.name" class="secondary detail-link" :href="platform.url" target="_blank" rel="noopener noreferrer">{{ platform.name }} ↗</a>
             </nav>
           </template>

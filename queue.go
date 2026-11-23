@@ -74,11 +74,20 @@ func (q *syncQueue) restore() error {
 		);
 		CREATE TABLE IF NOT EXISTS video_game_matches (
 			uid TEXT NOT NULL, bvid TEXT NOT NULL, title TEXT NOT NULL,
-			game TEXT, search_title TEXT NOT NULL, model TEXT NOT NULL,
+			game TEXT, search_title TEXT NOT NULL, model TEXT NOT NULL, platform_keys TEXT NOT NULL DEFAULT '{}',
 			PRIMARY KEY (uid, bvid)
 		);
 	`); err != nil {
 		return err
+	}
+	var hasPlatformKeys bool
+	if err := q.db.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_table_info('video_game_matches') WHERE name = 'platform_keys')").Scan(&hasPlatformKeys); err != nil {
+		return err
+	}
+	if !hasPlatformKeys {
+		if _, err := q.db.Exec("ALTER TABLE video_game_matches ADD COLUMN platform_keys TEXT NOT NULL DEFAULT '{}'"); err != nil {
+			return err
+		}
 	}
 	if err := q.db.QueryRow("SELECT paused FROM sync_queue_settings WHERE id = 1").Scan(&q.paused); err != nil {
 		return err

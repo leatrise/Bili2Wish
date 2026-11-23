@@ -119,6 +119,13 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(data.matches) != 0 {
+		if err := a.saveImportedGameMatches(data.matches); err != nil {
+			log.Printf("import game matches: %v", err)
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("已导入 %d 条视频，游戏识别结果保存失败", imported))
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]int{"imported": imported})
 }
 
@@ -126,6 +133,7 @@ type videoCSVImport struct {
 	videos      map[string]map[string]video
 	links       map[videoKey]videoKey
 	collections map[videoKey]collectionUpdate
+	matches     map[videoKey]storedGameMatch
 }
 
 func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
@@ -138,7 +146,8 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("无法读取 CSV 表头: %w", err)
 	}
-	withCollections := slices.Equal(header, videoCSVColumns)
+	withGames := slices.Equal(header, videoCSVColumns)
+	withCollections := withGames || slices.Equal(header, collectionVideoCSVColumns)
 	withStatus := withCollections || slices.Equal(header, linkVideoCSVColumns)
 	if !withStatus && !slices.Equal(header, baseVideoCSVColumns) {
 		return nil, errors.New("CSV 表头不匹配，请使用本系统导出的视频数据表")
@@ -147,10 +156,11 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 	links := map[videoKey]videoKey{}
 	collections := map[videoKey]collectionUpdate{}
 	mainByID := map[int64]videoKey{}
+	matches := map[videoKey]storedGameMatch{}
 	for row := 2; ; row++ {
 		cells, err := reader.Read()
 		if err == io.EOF {
-			return &videoCSVImport{videos: groups, links: links, collections: collections}, nil
+			return &videoCSVImport{videos: groups, links: links, collections: collections, matches: matches}, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("无法读取第 %d 条 CSV 记录: %w", row, err)
@@ -168,8 +178,19 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 			Cover: originalCSVText(cells[4]), Author: originalCSVText(cells[5]),
 			Duration: originalCSVText(cells[6]), PublishedAt: created,
 		}
+		source := videoKey{uid, bvid}
+		if withGames {
+			match, err := readCSVGameMatch(groups[uid][bvid].Title, cells[13:])
+			if err != nil {
+				return nil, fmt.Errorf("第 %d 条 CSV 记录: %w", row, err)
+			}
+			if match == nil {
+				delete(matches, source)
+			} else {
+				matches[source] = *match
+			}
+		}
 		if withStatus {
-			source := videoKey{uid, bvid}
 			target := videoKey{strings.TrimSpace(cells[9]), strings.TrimSpace(originalCSVText(cells[10]))}
 			switch cells[8] {
 			case "merged":
@@ -206,6 +227,29 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 			collections[target], mainByID[id] = update, target
 		}
 	}
+}
+
+func readCSVGameMatch(title string, cells []string) (*storedGameMatch, error) {
+	name, searchTitle, model := originalCSVText(cells[1]), originalCSVText(cells[2]), originalCSVText(cells[3])
+	keys := platformSearchKeys{
+		ITAD: originalCSVText(cells[4]), Steam: originalCSVText(cells[5]),
+		PlayStation: originalCSVText(cells[6]), Nintendo: originalCSVText(cells[7]),
+	}
+	switch cells[0] {
+	case "identified":
+		if strings.TrimSpace(name) != "" {
+			return &storedGameMatch{Title: title, gameMatch: gameMatch{Game: &name, SearchTitle: searchTitle, Model: model, PlatformKeys: keys}}, nil
+		}
+	case "unknown":
+		if name == "" && searchTitle == "" && keys == (platformSearchKeys{}) {
+			return &storedGameMatch{Title: title, gameMatch: gameMatch{Model: model}}, nil
+		}
+	case "":
+		if name == "" && searchTitle == "" && model == "" && keys == (platformSearchKeys{}) {
+			return nil, nil
+		}
+	}
+	return nil, errors.New("游戏识别状态与游戏名或平台参数不一致")
 }
 
 func originalCSVText(value string) string {

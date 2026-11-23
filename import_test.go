@@ -18,13 +18,35 @@ func TestImportVideosCSV(t *testing.T) {
 	c.byUID["123"].videos = []video{retained, {BVID: "BVupdate", Title: "Old"}}
 	updated := video{BVID: "BVupdate", Title: "'=literal", Description: "=literal\n第二行", PublishedAt: 2}
 	addition := video{BVID: "BVnew", Title: "New", PublishedAt: 3}
-	source := app{catalog: &catalog{creators: []*creator{
-		{UID: "123", videos: []video{updated, addition}},
-		{UID: "456", videos: []video{updated}},
-	}}}
+	sourceCatalog, err := openCatalog(t.TempDir(), "123,456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceCatalog.byUID["123"].videos = []video{updated, addition}
+	sourceCatalog.byUID["456"].videos = []video{updated}
+	sourceQueue, err := openSyncQueue(sourceCatalog, bilibiliClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sourceQueue.db.Close()
+	source := app{catalog: sourceCatalog, queue: sourceQueue}
+	name := "已识别游戏"
+	keys := platformSearchKeys{ITAD: "ITAD title", Steam: "Steam & DLC", PlayStation: "PS5 繁體名", Nintendo: "Nintendo: Title"}
+	known := &gameMatch{Game: &name, SearchTitle: "original title", Model: "test-model", PlatformKeys: keys}
+	if err := source.saveVideoGameMatch(videoKey{"123", updated.BVID}, updated.Title, known); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.saveVideoGameMatch(videoKey{"456", updated.BVID}, updated.Title, &gameMatch{Model: "test-model"}); err != nil {
+		t.Fatal(err)
+	}
 	exported := httptest.NewRecorder()
 	source.exportVideos(exported, nil)
-	handler := (app{catalog: c}).handler(dir)
+	targetQueue, err := openSyncQueue(c, bilibiliClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer targetQueue.db.Close()
+	handler := (app{catalog: c, queue: targetQueue}).handler(dir)
 	for i := 0; i < 2; i++ {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/videos/import", strings.NewReader(exported.Body.String())))
@@ -41,6 +63,21 @@ func TestImportVideosCSV(t *testing.T) {
 	}
 	if items, _ := reopened.videos("456"); !reflect.DeepEqual(items, []video{updated}) {
 		t.Fatalf("unexpected persisted videos for creator 456: %+v", items)
+	}
+	reopenedQueue, err := openSyncQueue(reopened, bilibiliClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopenedQueue.db.Close()
+	destination := app{catalog: reopened, queue: reopenedQueue}
+	if actual, err := destination.videoGameMatch(videoKey{"123", updated.BVID}, updated.Title); err != nil || !reflect.DeepEqual(actual, known) {
+		t.Fatalf("saved platform parameters were not restored verbatim: %+v (%v)", actual, err)
+	}
+	if actual, err := destination.videoGameMatch(videoKey{"456", updated.BVID}, updated.Title); err != nil || actual == nil || actual.Game != nil {
+		t.Fatalf("inconclusive match was not restored independently: %+v (%v)", actual, err)
+	}
+	if actual, err := destination.videoGameMatch(videoKey{"123", addition.BVID}, addition.Title); err != nil || actual != nil {
+		t.Fatalf("unanalyzed video gained a result: %+v (%v)", actual, err)
 	}
 
 	c.byUID["456"].Status = "paused"

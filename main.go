@@ -287,6 +287,7 @@ func (a app) identifyGame(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
 			}
+			match.fillDefaultPlatformKeys()
 			if err := a.saveVideoGameMatch(key, item.Title, match); err != nil {
 				log.Printf("save video game match: %v", err)
 				writeError(w, http.StatusInternalServerError, "无法保存游戏识别结果")
