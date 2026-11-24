@@ -126,7 +126,7 @@ func (b bilibiliClient) signingKey(ctx context.Context) (string, error) {
 	return wbiKey(nav.WBI.Image, nav.WBI.Sub)
 }
 
-func (b bilibiliClient) videos(run *syncRun, uid string, progress func(int, int)) ([]video, error) {
+func (b bilibiliClient) videos(run *syncRun, uid string, existing map[string]struct{}, progress func(int, int)) ([]video, error) {
 	type pageResult struct {
 		List *struct {
 			Videos []video `json:"vlist"`
@@ -135,7 +135,7 @@ func (b bilibiliClient) videos(run *syncRun, uid string, progress func(int, int)
 			Count int `json:"count"`
 		} `json:"page"`
 	}
-	videos := []video{}
+	newVideos := []video{}
 	seen := map[string]bool{}
 	var total int
 	var key string
@@ -175,24 +175,29 @@ func (b bilibiliClient) videos(run *syncRun, uid string, progress func(int, int)
 		if total != result.Page.Count {
 			return nil, fmt.Errorf("同步期间投稿总数有变化，请重新同步")
 		}
+		previouslyFetched := len(newVideos)
 		for _, item := range result.List.Videos {
 			if item.BVID == "" || seen[item.BVID] {
 				return nil, fmt.Errorf("第 %d 页包含缺失或重复的 BV 号，请重新同步", page)
 			}
 			seen[item.BVID] = true
+			if _, known := existing[item.BVID]; known {
+				continue
+			}
 			if strings.HasPrefix(item.Cover, "//") {
 				item.Cover = "https:" + item.Cover
 			} else if strings.HasPrefix(item.Cover, "http://") {
 				item.Cover = "https://" + strings.TrimPrefix(item.Cover, "http://")
 			}
-			videos = append(videos, item)
+			newVideos = append(newVideos, item)
 		}
-		progress(len(videos), total)
-		if len(videos) == total {
-			return videos, nil
+		pageSize := len(result.List.Videos)
+		if len(seen) > total || (pageSize == 0 && len(seen) < total) {
+			return nil, fmt.Errorf("投稿列表不完整（收到 %d 条，上游报告 %d 条），请重新同步", len(seen), total)
 		}
-		if len(videos) > total || len(result.List.Videos) == 0 {
-			return nil, fmt.Errorf("投稿列表不完整（收到 %d 条，上游报告 %d 条），请重新同步", len(videos), total)
+		progress(len(newVideos), max(total-len(existing), 0))
+		if len(seen) == total || (pageSize > 0 && len(newVideos) == previouslyFetched) {
+			return newVideos, nil
 		}
 		delay := b.pageDelay + rand.N(2*b.pageJitter+1) - b.pageJitter
 		if err := run.step(func(ctx context.Context) error {

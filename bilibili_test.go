@@ -45,7 +45,7 @@ func TestBilibiliSyncWithSession(t *testing.T) {
 			})}
 			run := newSyncRun(t.Context(), time.Minute)
 			defer run.close()
-			items, err := bili.videos(run, "123", func(int, int) {})
+			items, err := bili.videos(run, "123", nil, func(int, int) {})
 			if tc.isLogin {
 				if err != nil || len(items) != 1 || requests != 2 {
 					t.Fatalf("signed-in sync returned %d items after %d requests: %v", len(items), requests, err)

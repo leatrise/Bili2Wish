@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +24,7 @@ type creator struct {
 	Status   string     `json:"status"`
 	Count    int        `json:"count"`
 	Fetched  int        `json:"fetched"`
-	Total    int        `json:"total"`
+	Total    *int       `json:"total"`
 	SyncedAt *time.Time `json:"syncedAt,omitempty"`
 	Error    string     `json:"error,omitempty"`
 	videos   []video
@@ -100,18 +101,31 @@ func (c *catalog) save(uid string, saved snapshot) error {
 }
 
 func (c *catalog) sync(entry *creator, bili bilibiliClient, run *syncRun) (snapshot, error) {
-	videos, err := bili.videos(run, entry.UID, func(fetched, total int) {
+	existing, _ := c.videos(entry.UID)
+	known := make(map[string]struct{}, len(existing))
+	for _, item := range existing {
+		known[item.BVID] = struct{}{}
+	}
+	newVideos, err := bili.videos(run, entry.UID, known, func(fetched, total int) {
 		c.mu.Lock()
-		entry.Fetched, entry.Total = fetched, total
+		entry.Fetched, entry.Total = fetched, &total
 		c.mu.Unlock()
 	})
-	saved := snapshot{SyncedAt: time.Now().UTC(), Videos: videos}
-	if err == nil {
-		if saveErr := c.save(entry.UID, saved); saveErr != nil {
-			err = fmt.Errorf("保存投稿快照失败: %w", saveErr)
-		}
+	if err != nil {
+		return snapshot{}, err
 	}
-	return saved, err
+	videos := existing
+	if len(existing) == 0 {
+		videos = newVideos
+	} else if len(newVideos) != 0 {
+		videos = append(newVideos, existing...)
+		sort.SliceStable(videos, func(i, j int) bool { return videos[i].PublishedAt > videos[j].PublishedAt })
+	}
+	saved := snapshot{SyncedAt: time.Now().UTC(), Videos: videos}
+	if err := c.save(entry.UID, saved); err != nil {
+		return snapshot{}, fmt.Errorf("保存投稿快照失败: %w", err)
+	}
+	return saved, nil
 }
 
 func (c *catalog) status() []creator {

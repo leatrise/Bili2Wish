@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,9 +24,14 @@ func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
 			return
 		}
 		var items []video
+		total := biliPageSize + 1
 		switch query.Get("pn") {
 		case "1":
-			for i := 0; i < biliPageSize; i++ {
+			if rejectPageTwo.Load() {
+				items = append(items, video{BVID: "BVnewvideo01", Title: "New video"})
+				total++
+			}
+			for i := 0; len(items) < biliPageSize; i++ {
 				items = append(items, video{BVID: fmt.Sprintf("BV%010d", i), Title: "First page"})
 			}
 		case "2":
@@ -39,7 +45,7 @@ func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
-			"list": map[string]any{"vlist": items}, "page": map[string]int{"count": biliPageSize + 1},
+			"list": map[string]any{"vlist": items}, "page": map[string]int{"count": total},
 		}})
 	})
 	client := &http.Client{Transport: handlerTransport{upstream}}
@@ -66,7 +72,7 @@ func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := awaitSync(t, c)
-	if second.Status != "error" || second.Count != first.Count || second.Fetched != biliPageSize || second.SyncedAt == nil || !first.SyncedAt.Equal(*second.SyncedAt) {
+	if second.Status != "error" || second.Count != first.Count || second.Fetched != 1 || second.Total == nil || *second.Total != 1 || second.SyncedAt == nil || !first.SyncedAt.Equal(*second.SyncedAt) {
 		t.Fatalf("failed sync replaced the complete catalog: %+v", second)
 	}
 	restarted, err := openCatalog(dir, "123")
@@ -76,6 +82,76 @@ func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
 	items, _ := restarted.videos("123")
 	if len(items) != first.Count || items[len(items)-1].Title != "Last page" {
 		t.Fatalf("restart failed to load the complete snapshot: %d videos", len(items))
+	}
+}
+
+func TestCatalogIncrementalSyncStopsAtKnownPage(t *testing.T) {
+	for _, estimated := range []int{0, biliPageSize} {
+		t.Run(fmt.Sprintf("estimate %d", estimated), func(t *testing.T) {
+			existing := make([]video, 2*biliPageSize)
+			for i := range existing {
+				existing[i] = video{BVID: fmt.Sprintf("BV%010d", i), Title: "Saved title", PublishedAt: int64(len(existing) - i)}
+			}
+			newVideo := video{BVID: "BVnewvideo01", Title: "New video", PublishedAt: int64(len(existing) + 1)}
+			var pages atomic.Int32
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/x/web-interface/nav" {
+					fmt.Fprint(w, `{"code":-101,"data":{"wbi_img":{"img_url":"https://example.test/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://example.test/4932caff0ff746eab6f01bf08b70ac45.png"}}}`)
+					return
+				}
+				pages.Add(1)
+				var items []video
+				switch r.URL.Query().Get("pn") {
+				case "1":
+					items = append([]video{newVideo}, existing[:biliPageSize-1]...)
+					items[1].Title = "Upstream title"
+				case "2":
+					items = existing[biliPageSize-1 : len(existing)-1]
+				default:
+					http.Error(w, "unexpected page", http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+					"list": map[string]any{"vlist": items}, "page": map[string]int{"count": len(existing) + estimated},
+				}})
+			})
+			bili := bilibiliClient{http: &http.Client{Transport: handlerTransport{upstream}}, base: "https://example.test"}
+			dir := t.TempDir()
+			if err := (&catalog{dir: dir}).save("123", snapshot{SyncedAt: time.Now(), Videos: existing}); err != nil {
+				t.Fatal(err)
+			}
+			c, err := openCatalog(dir, "123")
+			if err != nil {
+				t.Fatal(err)
+			}
+			queue, err := openSyncQueue(c, bili)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer queue.db.Close()
+			if _, err := queue.enqueue("123"); err != nil {
+				t.Fatal(err)
+			}
+			entry := awaitSync(t, c)
+			if entry.Status != "ready" || entry.Count != len(existing)+1 || entry.Fetched != 1 || entry.Total == nil || *entry.Total != estimated || pages.Load() != 2 {
+				t.Fatalf("unexpected incremental sync after %d pages: %+v", pages.Load(), entry)
+			}
+			restarted, err := openCatalog(dir, "123")
+			if err != nil {
+				t.Fatal(err)
+			}
+			items, _ := restarted.videos("123")
+			if len(items) != len(existing)+1 || items[0] != newVideo || !slices.Equal(items[1:], existing) {
+				t.Fatalf("reloaded catalog did not preserve all existing videos and add the new video")
+			}
+			if _, err := queue.enqueue("123"); err != nil {
+				t.Fatal(err)
+			}
+			entry = awaitSync(t, c)
+			if entry.Status != "ready" || entry.Count != len(items) || entry.Fetched != 0 || pages.Load() != 3 {
+				t.Fatalf("sync with an already known first page made %d requests in total: %+v", pages.Load(), entry)
+			}
+		})
 	}
 }
 

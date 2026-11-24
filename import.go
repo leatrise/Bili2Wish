@@ -108,7 +108,7 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("已导入 %d 条，保存 UID %s 的投稿失败", imported, entry.UID))
 			return
 		}
-		entry.Error, entry.Fetched, entry.Total = "", 0, 0
+		entry.Error, entry.Fetched, entry.Total = "", 0, nil
 		entry.apply(saved)
 		imported += len(items)
 	}

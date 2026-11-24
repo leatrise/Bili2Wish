@@ -72,7 +72,7 @@ func TestSyncQueuePausesInFlightPageAndResumesIt(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the in-flight page was not canceled")
 	}
-	if entry := c.status()[0]; entry.Status != "paused" || entry.Fetched != 1 || entry.Total != 2 {
+	if entry := c.status()[0]; entry.Status != "paused" || entry.Fetched != 1 || entry.Total == nil || *entry.Total != 2 {
 		t.Fatalf("paused job lost page progress: %+v", entry)
 	}
 	if _, err := q.enqueue("123"); !errors.Is(err, errSyncInProgress) {

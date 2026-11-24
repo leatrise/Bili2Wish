@@ -449,9 +449,15 @@ onUnmounted(() => {
       <p v-if="importMessage" class="notice" role="status">{{ importMessage }}</p>
       <p v-if="syncError || creator?.error" class="notice error" role="alert">{{ syncError || creator.error }}</p>
       <div v-if="creator?.status === 'running' || creator?.status === 'paused'" class="notice progress" role="status">
-        <span v-if="creator.status === 'paused'">同步已暂停<span v-if="creator.total"> · 已读取 {{ creator.fetched }} / {{ creator.total }} 个视频</span></span>
-        <span v-else>{{ creator.total ? `已读取 ${creator.fetched} / ${creator.total} 个视频` : '正在读取投稿列表…' }}</span>
-        <progress :value="creator.total || creator.status === 'paused' ? creator.fetched : null" :max="creator.total || 1" />
+        <span>
+          <template v-if="creator.status === 'paused'">同步已暂停<span v-if="creator.total != null"> · </span></template>
+          <template v-if="creator.total != null">
+            <template v-if="creator.count">已读取 {{ creator.fetched }} 个新视频 · 预计待同步总数 {{ creator.total }} 个</template>
+            <template v-else>已读取 {{ creator.fetched }} / {{ creator.total }} 个视频</template>
+          </template>
+          <template v-else-if="creator.status === 'running'">正在读取投稿列表…</template>
+        </span>
+        <progress :value="creator.total ? Math.min(creator.fetched, creator.total) : creator.status === 'paused' ? 0 : null" :max="creator.total || 1" />
       </div>
 
       <div v-if="connection === 'connecting' && !creator" class="empty" role="status">正在连接后端…</div>

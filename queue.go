@@ -153,7 +153,7 @@ func (q *syncQueue) enqueue(uid string) (string, error) {
 	if _, err := q.db.Exec("INSERT OR REPLACE INTO sync_queue_jobs (uid) VALUES (?)", uid); err != nil {
 		return "", err
 	}
-	entry.Status, entry.Error, entry.Fetched, entry.Total = "queued", "", 0, 0
+	entry.Status, entry.Error, entry.Fetched, entry.Total = "queued", "", 0, nil
 	q.pending = append(q.pending, entry)
 	q.dispatchLocked()
 	return entry.Status, nil
