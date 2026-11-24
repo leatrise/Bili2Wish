@@ -27,6 +27,18 @@ const syncButtonLabel = { queued: '已加入队列', running: '正在同步', pa
 const mergeSelection = ref([])
 const multiSelect = ref(false)
 const selectingAll = ref(false)
+const savingWatched = ref(false)
+const watchMessage = ref('')
+async function markSelected(watched) {
+  savingWatched.value = true
+  selectionError.value = watchMessage.value = ''
+  const videos = mergeSelection.value.map(decodeSelection)
+  try {
+    await request('/videos/watched', {method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ videos, watched })})
+    watchMessage.value = `已将 ${videos.length} 个视频标记为${watched ? '已观看' : '未观看'}`
+  } catch (err) { selectionError.value = err.message }
+  finally { savingWatched.value = false }
+}
 const selectionError = ref('')
 const selectedIDs = computed(() => new Set(mergeSelection.value))
 const pageSelected = computed(() => listing.value.items.length > 0 && listing.value.items.every((item) => selectedIDs.value.has(selectionKey(item))))
@@ -407,6 +419,8 @@ onUnmounted(() => {
           <template v-if="multiSelect">
             <button class="secondary" :disabled="listLoading || listError || selectingAll || !listing.items.length" @click="togglePageSelection">{{ pageSelected ? '取消本页全选' : '本页全选' }}</button>
             <button v-if="query" class="secondary" :disabled="listLoading || listError || selectingAll || !listing.count" @click="selectSearchResults">{{ selectingAll ? '正在选择…' : '选择全部搜索结果' }}</button>
+            <button v-if="mergeSelection.length" class="secondary" :disabled="savingWatched || selectingAll" @click="markSelected(true)">标记已观看</button>
+            <button v-if="mergeSelection.length" class="secondary" :disabled="savingWatched || selectingAll" @click="markSelected(false)">标记未观看</button>
             <button v-if="mergeSelection.length > 1" class="primary" :disabled="selectingAll" @click="openMerge(true)">编组（{{ mergeSelection.length }}）</button>
             <button v-if="mergeSelection.length" class="secondary" :disabled="selectingAll" @click="openMerge()">合并到已有视频</button>
           </template>
@@ -420,6 +434,7 @@ onUnmounted(() => {
       <p v-if="queueError" class="notice error" role="alert">{{ queueError }}</p>
       <p v-if="importError" class="notice error" role="alert">{{ importError }}</p>
       <p v-if="mainChangeError" class="notice error" role="alert">{{ mainChangeError }}</p>
+      <p v-if="multiSelect && watchMessage" class="notice" role="status">{{ watchMessage }}</p>
       <p v-if="selectionError" class="notice error" role="alert">{{ selectionError }}</p>
       <p v-if="importMessage" class="notice" role="status">{{ importMessage }}</p>
       <p v-if="syncError || creator?.error" class="notice error" role="alert">{{ syncError || creator.error }}</p>

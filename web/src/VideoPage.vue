@@ -41,6 +41,20 @@ onMounted(async () => {
 })
 onUnmounted(() => controller.abort())
 
+const savingWatched = ref(false)
+const watchError = ref('')
+async function toggleWatched() {
+  savingWatched.value = true
+  watchError.value = ''
+  try {
+    const {uid, bvid, watched} = video.value
+    const response = await fetch('/api/videos/watched', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos:[{uid,bvid}], watched:!watched})})
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || '保存失败')
+    video.value.watched = result.watched
+  } catch (err) { watchError.value = err.message }
+  finally { savingWatched.value = false }
+}
 async function identifyGame() {
   identifying.value = true
   identificationError.value = ''
@@ -84,6 +98,8 @@ async function identifyGame() {
       </div>
       <div class="detail-content">
         <h1>{{ video.title || video.bvid }}</h1>
+        <button class="secondary" :aria-pressed="video.watched" :disabled="savingWatched" @click="toggleWatched">{{ video.watched ? '已观看 · 标记未观看' : '未观看 · 标记已观看' }}</button>
+        <p v-if="watchError" role="alert">{{ watchError }}</p>
         <dl class="detail-metadata">
           <div><dt>UP 主</dt><dd>{{ video.author || video.uid }}</dd></div>
           <div><dt>BV 号</dt><dd>{{ video.bvid }}</dd></div>

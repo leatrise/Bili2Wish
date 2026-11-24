@@ -78,6 +78,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/creators/{uid}/video-ids", a.listVideoIDs)
 	mux.HandleFunc("GET /api/videos/export", a.exportVideos)
 	mux.HandleFunc("POST /api/videos/import", a.importVideos)
+	mux.HandleFunc("PUT /api/videos/watched", a.setWatched)
 	mux.HandleFunc("POST /api/videos/merge", a.mergeVideos)
 	mux.HandleFunc("GET /api/video-collections/{id}", a.getVideoCollection)
 	mux.HandleFunc("PUT /api/video-collections/{id}/main", a.setVideoCollectionMain)
@@ -200,6 +201,11 @@ func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "找不到该视频的本地投稿记录")
 		return
 	}
+	var watched bool
+	if err := a.queue.db.QueryRow("SELECT EXISTS(SELECT 1 FROM watched_videos WHERE uid=? AND bvid=?)", key.UID, key.BVID).Scan(&watched); err != nil {
+		writeError(w, 500, "无法读取观看状态")
+		return
+	}
 	match, err := a.videoGameMatch(key, item.Title)
 	if err != nil {
 		log.Printf("read video game match: %v", err)
@@ -208,9 +214,49 @@ func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, struct {
 		videoRow
+		Watched      bool       `json:"watched"`
 		GameMatch    *gameMatch `json:"gameMatch,omitempty"`
 		AIConfigured bool       `json:"aiConfigured"`
-	}{videoRow: row, GameMatch: match, AIConfigured: a.ai.endpoint != ""})
+	}{videoRow: row, Watched: watched, GameMatch: match, AIConfigured: a.ai.endpoint != ""})
+}
+
+func (a app) setWatched(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Videos  []videoKey
+		Watched *bool
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&input); err != nil || input.Watched == nil || len(input.Videos) == 0 {
+		writeError(w, 400, "请选择视频和观看状态")
+		return
+	}
+	c := a.catalog
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	tx, err := a.queue.db.Begin()
+	if err != nil {
+		writeError(w, 500, "无法保存观看状态")
+		return
+	}
+	defer tx.Rollback()
+	query := "DELETE FROM watched_videos WHERE uid=? AND bvid=?"
+	if *input.Watched {
+		query = "INSERT OR IGNORE INTO watched_videos(uid,bvid) VALUES(?,?)"
+	}
+	for _, key := range input.Videos {
+		if !c.hasVideoLocked(key) {
+			writeError(w, 404, "找不到视频 "+key.BVID)
+			return
+		}
+		if _, err := tx.Exec(query, key.UID, key.BVID); err != nil {
+			writeError(w, 500, "无法保存观看状态")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, 500, "无法保存观看状态")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"watched": *input.Watched})
 }
 
 func videoMatches(item video, query string) bool {
