@@ -29,6 +29,12 @@ const multiSelect = ref(false)
 const selectingAll = ref(false)
 const savingWatched = ref(false)
 const watchMessage = ref('')
+function chooseWatchStatus(event) {
+  const watched = event.target.value === 'watched'
+  event.target.value = ''
+  markSelected(watched)
+}
+
 async function markSelected(watched) {
   savingWatched.value = true
   selectionError.value = watchMessage.value = ''
@@ -415,19 +421,23 @@ onUnmounted(() => {
           </p>
         </div>
         <div v-if="creator" class="heading-actions">
-          <button v-if="creator.count || multiSelect" class="secondary" @click="toggleMultiSelect">{{ multiSelect ? '退出多选' : '多选' }}</button>
-          <template v-if="multiSelect">
-            <button class="secondary" :disabled="listLoading || listError || selectingAll || !listing.items.length" @click="togglePageSelection">{{ pageSelected ? '取消本页全选' : '本页全选' }}</button>
-            <button v-if="query" class="secondary" :disabled="listLoading || listError || selectingAll || !listing.count" @click="selectSearchResults">{{ selectingAll ? '正在选择…' : '选择全部搜索结果' }}</button>
-            <button v-if="mergeSelection.length" class="secondary" :disabled="savingWatched || selectingAll" @click="markSelected(true)">标记已观看</button>
-            <button v-if="mergeSelection.length" class="secondary" :disabled="savingWatched || selectingAll" @click="markSelected(false)">标记未观看</button>
-            <button v-if="mergeSelection.length > 1" class="primary" :disabled="selectingAll" @click="openMerge(true)">编组（{{ mergeSelection.length }}）</button>
-            <button v-if="mergeSelection.length" class="secondary" :disabled="selectingAll" @click="openMerge()">合并到已有视频</button>
-          </template>
+          <button v-if="creator.count || multiSelect" class="secondary selection-toggle" :aria-pressed="multiSelect" @click="toggleMultiSelect">{{ multiSelect ? '退出多选' : '多选' }}</button>
           <button class="primary" :disabled="syncStarting || connection !== 'ready' || Boolean(syncButtonLabel[creator.status])" @click="syncCreator">
             <span aria-hidden="true">↻</span> {{ syncButtonLabel[creator.status] ?? '同步投稿' }}
           </button>
         </div>
+      </div>
+
+      <div v-if="creator && multiSelect" class="selection-actions">
+        <button class="secondary" :disabled="listLoading || listError || selectingAll || !listing.items.length" @click="togglePageSelection">{{ pageSelected ? '取消本页全选' : '本页全选' }}</button>
+        <button v-if="query" class="secondary" :disabled="listLoading || listError || selectingAll || !listing.count" @click="selectSearchResults">{{ selectingAll ? '正在选择…' : '选择全部搜索结果' }}</button>
+        <select class="secondary" aria-label="标记为" :disabled="!mergeSelection.length || savingWatched || selectingAll" @change="chooseWatchStatus">
+          <option value="" disabled selected>标记为</option>
+          <option value="watched">已观看</option>
+          <option value="unwatched">未观看</option>
+        </select>
+        <button v-if="mergeSelection.length > 1" class="primary" :disabled="selectingAll" @click="openMerge(true)">编组（{{ mergeSelection.length }}）</button>
+        <button v-if="mergeSelection.length" class="secondary" :disabled="selectingAll" @click="openMerge()">合并到已有视频</button>
       </div>
 
       <p v-if="connectionError" class="notice error" role="alert">连接后端失败。{{ connectionError }}</p>

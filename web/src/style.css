@@ -71,6 +71,9 @@ h1, h2, h3, p { margin: 0; }
 .heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 22px; }
 h1 { font-size: clamp(27px, 4vw, 38px); line-height: 1.15; overflow-wrap: anywhere; }
 .heading p { margin-top: 9px; }
+.selection-toggle { min-inline-size: 7em; }
+.selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.selection-actions select { font: inherit; cursor: pointer; }
 .heading-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .primary, .secondary { padding: 9px 14px; border: 1px solid transparent; border-radius: 8px; font-size: 14px; font-weight: 650; }
 .primary { background: var(--blue); color: white; }
