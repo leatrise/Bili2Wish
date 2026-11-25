@@ -22,11 +22,19 @@ var legacyGameCSVColumns = slices.Concat(collectionVideoCSVColumns, []string{
 
 var videoCSVColumns = slices.Concat(legacyGameCSVColumns, []string{"itad_slug", "steam_appid", "playstation_product_id", "nintendo_slug"})
 
-func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
+func csvCreatorUID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	uid := query.Get("uid")
 	if err != nil || query.Has("video") || (query.Has("uid") && (len(query["uid"]) != 1 || !validCreatorUID(uid))) {
-		writeError(w, http.StatusBadRequest, "视频导出参数无效")
+		writeError(w, http.StatusBadRequest, "视频 CSV 请求参数无效")
+		return "", false
+	}
+	return uid, true
+}
+
+func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
+	uid, ok := csvCreatorUID(w, r)
+	if !ok {
 		return
 	}
 	c := a.catalog

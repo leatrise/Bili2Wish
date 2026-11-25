@@ -9,7 +9,6 @@ import (
 	"log"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,41 +17,12 @@ import (
 	"unicode/utf8"
 )
 
-func csvPageVideos(w http.ResponseWriter, r *http.Request) ([]videoKey, bool) {
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "视频数据请求参数无效")
-		return nil, false
-	}
-	values := query["video"]
-	if values == nil {
-		return nil, true
-	}
-	if len(values) > videoPageSize {
-		writeError(w, http.StatusBadRequest, "本页视频数量超过上限")
-		return nil, false
-	}
-	keys := make([]videoKey, 0, len(values))
-	for _, value := range values {
-		uid, bvid, ok := strings.Cut(value, ":")
-		if !ok || uid == "" || bvid == "" {
-			writeError(w, http.StatusBadRequest, "本页视频的 UID 或 BV 号无效")
-			return nil, false
-		}
-		key := videoKey{uid, bvid}
-		if !slices.Contains(keys, key) {
-			keys = append(keys, key)
-		}
-	}
-	return keys, true
-}
-
 func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
-	page, ok := csvPageVideos(w, r)
+	creatorUID, ok := csvCreatorUID(w, r)
 	if !ok {
 		return
 	}
-	data, err := readVideoCSV(http.MaxBytesReader(w, r.Body, 64<<20), page)
+	data, err := readVideoCSV(http.MaxBytesReader(w, r.Body, 64<<20), creatorUID)
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
@@ -66,11 +36,9 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 	c := a.catalog
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, key := range page {
-		if !c.hasVideoLocked(key) {
-			writeError(w, http.StatusConflict, "本页视频已变更，请刷新列表后重试")
-			return
-		}
+	if creatorUID != "" && c.byUID[creatorUID] == nil {
+		writeError(w, http.StatusNotFound, "UP 主未配置")
+		return
 	}
 	for uid := range groups {
 		entry := c.byUID[uid]
@@ -177,7 +145,7 @@ type videoCSVImport struct {
 	matches       map[videoKey]storedGameMatch
 }
 
-func readVideoCSV(body io.Reader, page []videoKey) (*videoCSVImport, error) {
+func readVideoCSV(body io.Reader, creatorUID string) (*videoCSVImport, error) {
 	input := bufio.NewReader(body)
 	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
 		_, _ = input.Discard(3)
@@ -207,8 +175,7 @@ func readVideoCSV(body io.Reader, page []videoKey) (*videoCSVImport, error) {
 			return nil, fmt.Errorf("无法读取第 %d 条 CSV 记录: %w", row, err)
 		}
 		uid, bvid := strings.TrimSpace(cells[0]), strings.TrimSpace(originalCSVText(cells[1]))
-		source := videoKey{uid, bvid}
-		if page != nil && !slices.Contains(page, source) {
+		if creatorUID != "" && uid != creatorUID {
 			continue
 		}
 		created, err := strconv.ParseInt(cells[7], 10, 64)
@@ -223,6 +190,7 @@ func readVideoCSV(body io.Reader, page []videoKey) (*videoCSVImport, error) {
 			Cover: originalCSVText(cells[4]), Author: originalCSVText(cells[5]),
 			Duration: originalCSVText(cells[6]), PublishedAt: created,
 		}
+		source := videoKey{uid, bvid}
 		if withGames {
 			match, err := readCSVGameMatch(groups[uid][bvid].Title, cells[13:])
 			if err != nil {
@@ -234,7 +202,7 @@ func readVideoCSV(body io.Reader, page []videoKey) (*videoCSVImport, error) {
 				matches[source] = *match
 			}
 		}
-		if withStatus && page == nil {
+		if withStatus && creatorUID == "" {
 			target := videoKey{strings.TrimSpace(cells[9]), strings.TrimSpace(originalCSVText(cells[10]))}
 			switch cells[8] {
 			case "merged":

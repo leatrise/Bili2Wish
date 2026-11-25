@@ -11,8 +11,8 @@ const queue = ref(null)
 const queueUpdating = ref(false)
 const queueError = ref('')
 const importInput = ref(null)
-const pageImportInput = ref(null)
-const pageImportQuery = ref('')
+const creatorImportInput = ref(null)
+const creatorImportUID = ref('')
 const importing = ref(false)
 const importError = ref('')
 const importMessage = ref('')
@@ -94,12 +94,6 @@ const label = (entry) => entry.label || entry.name || '昵称暂不可用'
 const collectionURL = (item) => `/collections/${item.collectionId}`
 const selectionKey = (item) => `${item.uid || uid.value}:${item.bvid}`
 const decodeSelection = (key) => ({ uid: key.slice(0, key.indexOf(':')), bvid: key.slice(key.indexOf(':') + 1) })
-const pageCSVQuery = computed(() => {
-  if (listLoading.value || listError.value || !listing.value.items.length) return ''
-  const params = new URLSearchParams()
-  for (const item of listing.value.items) params.append('video', selectionKey(item))
-  return `?${params}`
-})
 
 async function request(path, options = {}) {
   const response = await fetch(`/api${path}`, { signal: AbortSignal.timeout(10000), ...options })
@@ -183,12 +177,12 @@ async function toggleQueue() {
   refreshCreators()
 }
 
-function startPageImport() {
-  pageImportQuery.value = pageCSVQuery.value
-  if (pageImportQuery.value) pageImportInput.value.click()
+function startCreatorImport() {
+  creatorImportUID.value = creator.value.uid
+  creatorImportInput.value.click()
 }
 
-async function importVideos(event, pageQuery = '') {
+async function importVideos(event, targetCreatorUID = '') {
   const file = event.target.files[0]
   event.target.value = ''
   if (!file || importing.value) return
@@ -196,14 +190,15 @@ async function importVideos(event, pageQuery = '') {
   importError.value = ''
   importMessage.value = ''
   try {
-    const result = await request(`/videos/import${pageQuery}`, {
+    const scope = targetCreatorUID ? `?uid=${encodeURIComponent(targetCreatorUID)}` : ''
+    const result = await request(`/videos/import${scope}`, {
       method: 'POST',
       headers: { 'Content-Type': 'text/csv' },
       body: file,
       signal: AbortSignal.timeout(90000),
     })
-    importMessage.value = pageQuery
-      ? (result.imported ? `已更新本页 ${result.imported} 条视频。` : 'CSV 中没有与本页匹配的视频。')
+    importMessage.value = targetCreatorUID && !result.imported
+      ? 'CSV 中没有与所选 UP 主匹配的视频。'
       : `已导入 ${result.imported} 条视频。`
   } catch (error) {
     importError.value = error.message
@@ -442,7 +437,7 @@ onUnmounted(() => {
         {{ importing ? '正在导入…' : '导入视频数据' }}
       </button>
       <input ref="importInput" type="file" accept=".csv,text/csv" hidden @change="importVideos" />
-      <input ref="pageImportInput" type="file" accept=".csv,text/csv" hidden @change="pageImportQuery && importVideos($event, pageImportQuery)" />
+      <input ref="creatorImportInput" type="file" accept=".csv,text/csv" hidden @change="creatorImportUID && importVideos($event, creatorImportUID)" />
       <a class="secondary export-link" href="/api/videos/export" download>导出视频数据</a>
       <span class="service-status" :class="{ enabled: aiConfigured }">
         AI {{ aiConfigured ? '已配置' : '未配置' }}
@@ -481,7 +476,7 @@ onUnmounted(() => {
           </p>
         </div>
         <div v-if="creator" class="heading-actions">
-          <button v-if="pageCSVQuery" class="secondary" :disabled="importing || connection !== 'ready'" @click="startPageImport">导入本页</button>
+          <button class="secondary" :disabled="importing || connection !== 'ready'" @click="startCreatorImport">导入本 UP 主</button>
           <a class="secondary export-link" :href="`/api/videos/export?uid=${encodeURIComponent(creator.uid)}`" download>导出本 UP 主</a>
           <button v-if="creator.count || multiSelect" class="secondary selection-toggle" :aria-pressed="multiSelect" @click="toggleMultiSelect">{{ multiSelect ? '退出多选' : '多选' }}</button>
           <button class="primary" :disabled="syncStarting || connection !== 'ready' || Boolean(syncButtonLabel[creator.status])" @click="syncCreator">

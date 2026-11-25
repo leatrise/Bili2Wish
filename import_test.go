@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestImportPageVideoCSV(t *testing.T) {
+func TestImportCreatorVideosCSV(t *testing.T) {
 	c, err := openCatalog(t.TempDir(), "123,456")
 	if err != nil {
 		t.Fatal(err)
@@ -23,10 +23,11 @@ func TestImportPageVideoCSV(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer q.db.Close()
+	c.byUID[member.UID].Status = "paused"
 	c.links[member], c.collections[main], c.collectionTitles[1] = main, 1, "Collection"
 	a := app{catalog: c, queue: q}
 	handler := a.handler(t.TempDir())
-	const scope = "?video=456%3ABVshared"
+	const scope = "?uid=456"
 	exported := httptest.NewRecorder()
 	handler.ServeHTTP(exported, httptest.NewRequest(http.MethodGet, "/api/videos/export?uid="+main.UID, nil))
 	data := strings.TrimPrefix(exported.Body.String(), "\uFEFF")
@@ -36,25 +37,37 @@ func TestImportPageVideoCSV(t *testing.T) {
 	}
 
 	rows[1][2], rows[1][12], rows[1][13], rows[1][14] = "Updated", "Renamed", "identified", "Game"
+	added := append([]string(nil), rows[1]...)
+	added[1], added[2], added[11], added[12] = "BVnew", "New", "", ""
 	outside := append([]string(nil), rows[1]...)
 	outside[0] = member.UID
 	unknown := append([]string(nil), rows[1]...)
 	unknown[0] = "789"
 	var edited strings.Builder
-	if err := csv.NewWriter(&edited).WriteAll(append(rows, outside, unknown)); err != nil {
+	if err := csv.NewWriter(&edited).WriteAll(append(rows, added, outside, unknown)); err != nil {
 		t.Fatal(err)
 	}
 	imported := httptest.NewRecorder()
 	handler.ServeHTTP(imported, httptest.NewRequest(http.MethodPost, "/api/videos/import"+scope, strings.NewReader(edited.String())))
-	if imported.Code != http.StatusOK || imported.Body.String() != "{\"imported\":1}\n" {
-		t.Fatalf("unexpected page import: %d %s", imported.Code, imported.Body.String())
+	if imported.Code != http.StatusOK || imported.Body.String() != "{\"imported\":2}\n" {
+		t.Fatalf("unexpected creator import: %d %s", imported.Code, imported.Body.String())
 	}
 	match, err := a.videoGameMatch(main, "Updated")
-	if err != nil || match == nil || match.Game == nil || *match.Game != "Game" || c.byUID[main.UID].videos[0].Title != "Updated" {
-		t.Fatalf("page video or game match was not updated: %+v (%v)", match, err)
+	updated, _ := c.findVideoLocked(main)
+	newVideo, _ := c.findVideoLocked(videoKey{main.UID, "BVnew"})
+	if err != nil || match == nil || match.Game == nil || *match.Game != "Game" || updated.Title != "Updated" || newVideo.Title != "New" {
+		t.Fatalf("creator videos or game match were not imported: %+v (%v)", match, err)
 	}
 	if c.byUID[member.UID].videos[0].Title != "Member" || c.links[member] != main || c.collectionTitles[1] != "Collection" {
-		t.Fatal("page import changed an off-page video or its collection")
+		t.Fatal("creator import changed another creator's video or its collection")
+	}
+
+	for query, want := range map[string]int{"?uid=789": http.StatusNotFound, "?uid=": http.StatusBadRequest, "?video=456%3ABVshared": http.StatusBadRequest, "?uid=123": http.StatusConflict} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/videos/import"+query, strings.NewReader(edited.String())))
+		if w.Code != want {
+			t.Errorf("import %s: got %d, want %d", query, w.Code, want)
+		}
 	}
 }
 
