@@ -396,8 +396,9 @@ func (a app) setGameInterest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	markWatched := *input.Interest != ""
 	for id := range groups {
-		if _, err := tx.Exec("UPDATE video_collections SET interest=? WHERE id=?", *input.Interest, id); err != nil {
+		if _, err := tx.Exec("UPDATE video_collections SET interest=?, watched=CASE WHEN ? THEN 1 ELSE watched END WHERE id=?", *input.Interest, markWatched, id); err != nil {
 			writeError(w, 500, "无法保存合集标记")
 			return
 		}
@@ -420,6 +421,12 @@ func (a app) setGameInterest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		games[game] = true
+		if markWatched {
+			if _, err := tx.Exec("INSERT OR IGNORE INTO watched_videos(uid,bvid) VALUES(?,?)", key.UID, key.BVID); err != nil {
+				writeError(w, 500, "无法保存观看状态")
+				return
+			}
+		}
 	}
 	for game := range games {
 		if *input.Interest == "" {
@@ -436,7 +443,10 @@ func (a app) setGameInterest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "无法保存游戏兴趣度")
 		return
 	}
-	writeJSON(w, 200, map[string]string{"interest": *input.Interest})
+	writeJSON(w, 200, struct {
+		Interest string `json:"interest"`
+		Watched  bool   `json:"watched,omitempty"`
+	}{Interest: *input.Interest, Watched: markWatched})
 }
 
 func videoMatches(item video, query string) bool {

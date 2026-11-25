@@ -81,8 +81,10 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		listing.Items[0].CollectionID != id || listing.Items[0].CollectionTitle != "修改后的合集" {
 		t.Fatalf("merged state is missing from listing: %s", body)
 	}
-	request(a, "PUT", "/api/videos/watched", `{"videos":[{"uid":"123","bvid":"BVtwo"}],"watched":true}`, 200)
-	request(a, "PUT", "/api/videos/interest", `{"collectionId":`+strconv.FormatInt(id, 10)+`,"interest":"owned"}`, 200)
+	body = request(a, "PUT", "/api/videos/interest", `{"videos":[{"uid":"123","bvid":"BVtwo"}],"interest":"owned"}`, 200)
+	if !strings.Contains(body, `"watched":true`) {
+		t.Fatalf("interest update did not return the new viewing status: %s", body)
+	}
 	assertMarks := func(a app) {
 		t.Helper()
 		for _, path := range []string{collectionURL, "/api/creators/123/videos/BVone", "/api/creators/456/videos/BVmain"} {
@@ -169,6 +171,20 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		if strings.Contains(body, "collectionId") || strings.Contains(body, "mergedInto") {
 			t.Fatalf("removed video still grouped: %s", body)
 		}
+	}
+	if _, err := verify.queue.db.Exec(`INSERT INTO video_game_matches(uid,bvid,title,game,search_title,model)
+		VALUES('123','BVone','第一条','Example Game','','')`); err != nil {
+		t.Fatal(err)
+	}
+	request(verify, "PUT", "/api/videos/interest", `{"videos":[{"uid":"123","bvid":"BVone"},{"uid":"123","bvid":"BVtwo"}],"interest":"like"}`, 400)
+	detailURL := "/api/creators/123/videos/BVone"
+	if body := request(verify, "GET", detailURL, "", 200); !strings.Contains(body, `"watched":false`) {
+		t.Fatalf("failed bulk update changed viewing status: %s", body)
+	}
+	request(verify, "PUT", "/api/videos/interest", `{"videos":[{"uid":"123","bvid":"BVone"}],"interest":"like"}`, 200)
+	request(verify, "PUT", "/api/videos/interest", `{"videos":[{"uid":"123","bvid":"BVone"}],"interest":""}`, 200)
+	if body := request(verify, "GET", detailURL, "", 200); !strings.Contains(body, `"watched":true`) || !strings.Contains(body, `"interest":""`) {
+		t.Fatalf("clearing interest did not preserve viewing status: %s", body)
 	}
 	imported := open(t.TempDir())
 	request(imported, "POST", "/api/videos/import", data, 200)

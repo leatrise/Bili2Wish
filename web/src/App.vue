@@ -54,8 +54,8 @@ async function markSelected(value) {
     await request('/videos/watched', {method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ videos, watched })})
     watchMessage.value = `所选视频及所属合集已标记为${watched ? '已观看' : '未观看'}`
     } else {
-      await request('/videos/interest', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos, interest:value === 'clear' ? '' : value})})
-      watchMessage.value = '已更新所选游戏的兴趣度'
+      const { watched } = await request('/videos/interest', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos, interest:value === 'clear' ? '' : value})})
+      watchMessage.value = watched ? '已更新兴趣度，并将所选视频及所属合集标记为已观看' : '已清除所选项目的兴趣度'
     }
   } catch (err) { selectionError.value = err.message }
   finally { savingWatched.value = false }

@@ -20,7 +20,7 @@ async function save(field, value) {
     })
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || '保存失败')
-    emit('saved', { [field]: result[field] })
+    emit('saved', result)
   } catch (err) {
     error.value = err.message
   } finally {
