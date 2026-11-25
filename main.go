@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type app struct {
@@ -68,6 +71,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/creators", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, a.catalog.status())
 	})
+	mux.HandleFunc("POST /api/creators", a.addCreator)
 	mux.HandleFunc("GET /api/queue", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, a.queue.status())
 	})
@@ -100,6 +104,41 @@ func (a app) handler(webDir string) http.Handler {
 		mux.Handle("GET /", http.FileServer(http.Dir(webDir)))
 	}
 	return http.NewCrossOriginProtection().Handler(mux)
+}
+
+func (a app) addCreator(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		UID   string `json:"uid"`
+		Label string `json:"label"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "请提供有效的 UP 主资料")
+		return
+	}
+	input.UID, input.Label = strings.TrimSpace(input.UID), strings.TrimSpace(input.Label)
+	if space, err := url.Parse(input.UID); err == nil && space.User == nil &&
+		(space.Scheme == "https" || space.Scheme == "http") && strings.EqualFold(space.Host, "space.bilibili.com") {
+		input.UID, _, _ = strings.Cut(strings.TrimPrefix(space.Path, "/"), "/")
+	}
+	if !validCreatorUID(input.UID) {
+		writeError(w, http.StatusBadRequest, "请输入有效的 B 站 UID 或个人空间链接")
+		return
+	}
+	if utf8.RuneCountInString(input.Label) > 100 {
+		writeError(w, http.StatusBadRequest, "显示名称不能超过 100 个字符")
+		return
+	}
+	entry, err := a.catalog.addCreator(a.queue.db, input.UID, input.Label)
+	switch {
+	case errors.Is(err, errCreatorExists):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		log.Printf("add creator: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法保存 UP 主")
+	default:
+		writeJSON(w, http.StatusCreated, entry)
+	}
 }
 
 func (a app) startSync(w http.ResponseWriter, r *http.Request) {

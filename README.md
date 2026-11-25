@@ -10,7 +10,7 @@
 Copy-Item .env.example .env
 ```
 
-在 `.env` 里填写 `BILI_CREATORS`，格式为 `UID:显示名称,UID:显示名称`。显示名称可省略。UP 主空间地址 `https://space.bilibili.com/<UID>` 中的数字就是 UID。
+可以在界面添加 UP 主，也可以在 `.env` 里用 `BILI_CREATORS` 预设列表，格式为 `UID:显示名称,UID:显示名称`。显示名称可省略。同一 UID 同时存在时，界面使用环境变量中的配置。
 
 建议在 `.env` 里填写 `BILI_COOKIE`，使用本人已登录的 B 站网页会话。在浏览器登录 B 站后，打开任意 UP 主空间的投稿页，在开发者工具的「网络」里找到发送至 `api.bilibili.com` 的请求，将请求头 `Cookie` 的值填在 `BILI_COOKIE='…'` 中。Cookie 至少需要包含 `SESSDATA`，其值按原样保存。留空时会以匿名方式请求。请把 Cookie 保存在本机的 `.env` 或后端环境变量里。
 
@@ -20,7 +20,7 @@ Copy-Item .env.example .env
 docker compose up -d --build
 ```
 
-打开 [http://localhost:8080](http://localhost:8080)，选中 UP 主并点击「同步投稿」。Compose 默认只在本机开放端口，`catalog` 数据卷保留已完成的投稿快照、队列暂停状态和待执行任务。重建容器时继续使用同一个数据卷即可恢复。修改 `.env` 后再次运行 `docker compose up -d` 会应用新配置。
+打开 [http://localhost:8080](http://localhost:8080)，在侧栏点击「添加 UP 主」，填写 B 站 UID 或个人空间链接，显示名称可选。保存后会选中新添加的 UP 主，点击「同步投稿」即可采集。Compose 默认只在本机开放端口，`catalog` 数据卷保留界面添加的 UP 主、已完成的投稿快照、队列暂停状态和待执行任务。重建容器时继续使用同一个数据卷即可恢复。修改 `.env` 后再次运行 `docker compose up -d` 会应用新配置。
 
 ## 本地开发
 
@@ -62,6 +62,7 @@ npm run dev
 | --- | --- | --- |
 | GET | `/api/health` | 查看服务和 AI 配置状态 |
 | GET | `/api/creators` | 获取配置的 UP 主、同步状态和进度 |
+| POST | `/api/creators` | 传 `uid`（UID 或空间链接）和可选的 `label`，添加 UP 主 |
 | GET | `/api/queue` | 获取队列暂停状态和等待项数量 |
 | PUT | `/api/queue` | 传 `paused` 布尔值以暂停或继续队列 |
 | POST | `/api/creators/{uid}/sync` | 将 UP 主加入同步队列 |

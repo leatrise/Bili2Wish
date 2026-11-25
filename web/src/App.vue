@@ -18,6 +18,11 @@ const syncError = ref('')
 const listError = ref('')
 const listLoading = ref(false)
 const syncStarting = ref(false)
+const creatorDialog = ref(null)
+const newCreatorUID = ref('')
+const newCreatorLabel = ref('')
+const creatorError = ref('')
+const addingCreator = ref(false)
 const search = ref('')
 const query = ref('')
 const listing = ref({ items: [], page: 1, pages: 1, count: 0 })
@@ -72,6 +77,7 @@ let listRequest
 let selectAllRequest
 let pollTimer
 let polling = false
+let creatorsRevision = 0
 let queueRevision = 0
 
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
@@ -93,25 +99,54 @@ async function request(path, options = {}) {
 async function refreshCreators() {
   if (polling) return
   polling = true
+  const creatorsVersion = creatorsRevision
   const revision = queueRevision
   try {
     const [entries, health, queueStatus] = await Promise.all([request('/creators'), request('/health'), request('/queue')])
-    const previousSync = creator.value?.syncedAt
-    creators.value = entries
     aiConfigured.value = health.aiConfigured
     if (!queueUpdating.value && revision === queueRevision) queue.value = queueStatus
     connection.value = 'ready'
     connectionError.value = ''
-    if (!creator.value && entries.length) {
-      selectCreator(entries[0].uid)
-    } else if (creator.value?.syncedAt !== previousSync) {
-      loadVideos(listing.value.page)
+    if (creatorsVersion === creatorsRevision) {
+      const previousSync = creator.value?.syncedAt
+      creators.value = entries
+      if (!creator.value && entries.length) {
+        selectCreator(entries[0].uid)
+      } else if (creator.value?.syncedAt !== previousSync) {
+        loadVideos(listing.value.page)
+      }
     }
   } catch (error) {
     connection.value = 'error'
     connectionError.value = error.message
   } finally {
     polling = false
+  }
+}
+
+function openCreatorDialog() {
+  newCreatorUID.value = newCreatorLabel.value = creatorError.value = ''
+  creatorDialog.value.showModal()
+}
+
+async function addCreator() {
+  if (addingCreator.value) return
+  addingCreator.value = true
+  creatorError.value = ''
+  try {
+    const entry = await request('/creators', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: newCreatorUID.value.trim(), label: newCreatorLabel.value.trim() }),
+    })
+    creatorsRevision++
+    if (!creators.value.some((creator) => creator.uid === entry.uid)) creators.value.push(entry)
+    selectCreator(entry.uid)
+    creatorDialog.value.close()
+  } catch (error) {
+    creatorError.value = error.message
+  } finally {
+    addingCreator.value = false
   }
 }
 
@@ -400,7 +435,10 @@ onUnmounted(() => {
 
   <div class="layout">
     <aside class="sidebar">
-      <h2>UP 主</h2>
+      <div class="sidebar-heading">
+        <h2>UP 主</h2>
+        <button class="secondary" :disabled="connection !== 'ready'" @click="openCreatorDialog">添加 UP 主</button>
+      </div>
       <nav aria-label="已配置的 UP 主">
         <button v-for="entry in creators" :key="entry.uid" class="creator" :class="{ selected: uid === entry.uid }"
           :aria-current="uid === entry.uid ? 'true' : undefined" @click="selectCreator(entry.uid)">
@@ -409,7 +447,6 @@ onUnmounted(() => {
           <span class="creator-count">{{ entry.count }}</span>
         </button>
       </nav>
-      <p v-if="!creators.length && connection === 'ready'" class="muted">暂无已配置的 UP 主</p>
     </aside>
 
     <main>
@@ -463,8 +500,8 @@ onUnmounted(() => {
       <div v-if="connection === 'connecting' && !creator" class="empty" role="status">正在连接后端…</div>
       <div v-else-if="!creator && connection === 'ready'" class="empty">
         <span class="empty-icon" aria-hidden="true">▶</span>
-        <h2>配置要同步的 UP 主</h2>
-        <p>在 <code>BILI_CREATORS</code> 中填入 UP 主的 UID，重启后端后即可同步投稿。</p>
+        <h2>暂无 UP 主</h2>
+        <p>添加 UP 主后，点击「同步投稿」采集视频。</p>
       </div>
 
       <template v-if="creator">
@@ -514,13 +551,31 @@ onUnmounted(() => {
     </main>
   </div>
 
+  <dialog ref="creatorDialog" aria-labelledby="add-creator-title" @cancel="addingCreator && $event.preventDefault()">
+    <div class="dialog-body">
+      <div class="dialog-heading">
+        <h2 id="add-creator-title">添加 UP 主</h2>
+        <button type="button" class="secondary" :disabled="addingCreator" @click="creatorDialog.close()">关闭</button>
+      </div>
+      <form class="dialog-form" @submit.prevent="addCreator">
+        <label for="new-creator-uid">B 站 UID 或空间链接</label>
+        <input id="new-creator-uid" v-model="newCreatorUID" autocapitalize="off" spellcheck="false" maxlength="512"
+          placeholder="https://space.bilibili.com/123456" required autofocus :disabled="addingCreator" />
+        <label for="new-creator-label">显示名称（可选）</label>
+        <input id="new-creator-label" v-model="newCreatorLabel" maxlength="100" :disabled="addingCreator" />
+        <button class="primary" :disabled="addingCreator || !newCreatorUID.trim()">{{ addingCreator ? '正在添加…' : '确认添加' }}</button>
+      </form>
+      <p v-if="creatorError" class="notice error" role="alert">{{ creatorError }}</p>
+    </div>
+  </dialog>
+
   <dialog ref="mergeDialog" aria-labelledby="merge-title" @cancel="merging && $event.preventDefault()">
     <div class="dialog-body">
       <div class="dialog-heading">
         <h2 id="merge-title">{{ grouping ? '编组' : '合并' }} {{ mergeSelection.length }} 个所选视频</h2>
         <button type="button" class="secondary" :disabled="merging" @click="mergeDialog.close()">关闭</button>
       </div>
-      <form class="merge-form" @submit.prevent="mergeVideos">
+      <form class="dialog-form" @submit.prevent="mergeVideos">
         <template v-if="grouping">
           <label for="collection-title">集合标题</label>
           <input id="collection-title" v-model="collectionTitle" maxlength="200" required />

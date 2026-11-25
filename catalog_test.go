@@ -6,10 +6,74 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestAddCreatorRestoresCatalogAndQueue(t *testing.T) {
+	const uid = "9007199254740993"
+	dir := t.TempDir()
+	open := func(configured string) app {
+		t.Helper()
+		c, err := openCatalog(dir, configured)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := openSyncQueue(c, bilibiliClient{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = q.db.Close() })
+		return app{catalog: c, queue: q}
+	}
+	a := open("123:预设 UP 主")
+	handler := a.handler(dir)
+	request := func(method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	for _, body := range []string{
+		`{"uid":"0"}`, `{"uid":"00123"}`, `{"uid":456}`, `{"uid":"https://example.test/456"}`, `{"uid":"456"}{}`,
+	} {
+		request("POST", "/api/creators", body, http.StatusBadRequest)
+	}
+	request("POST", "/api/creators", `{"uid":"123"}`, http.StatusConflict)
+	w := request("POST", "/api/creators", `{"uid":" https://space.bilibili.com/`+uid+`/video?from=search ","label":" 新 UP 主 "}`, http.StatusCreated)
+	var added creator
+	if err := json.Unmarshal(w.Body.Bytes(), &added); err != nil || added.UID != uid || added.Label != "新 UP 主" || added.Status != "idle" {
+		t.Fatalf("unexpected added creator: %+v (%v)", added, err)
+	}
+	request("POST", "/api/creators", `{"uid":"`+uid+`","label":"重复"}`, http.StatusConflict)
+	request("GET", "/api/creators/"+uid+"/videos", "", http.StatusOK)
+	if err := a.catalog.save(uid, snapshot{SyncedAt: time.Now(), Videos: []video{{BVID: "BVexample"}}}); err != nil {
+		t.Fatal(err)
+	}
+	request("PUT", "/api/queue", `{"paused":true}`, http.StatusOK)
+	request("POST", "/api/creators/"+uid+"/sync", "", http.StatusAccepted)
+	if err := a.queue.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	a = open("123:预设 UP 主")
+	handler = a.handler(dir)
+	w = request("GET", "/api/creators", "", http.StatusOK)
+	var entries []creator
+	if err := json.Unmarshal(w.Body.Bytes(), &entries); err != nil || len(entries) != 2 ||
+		entries[0].UID != "123" || entries[0].Label != "预设 UP 主" ||
+		entries[1].UID != uid || entries[1].Label != added.Label || entries[1].Status != "queued" || entries[1].Count != 1 {
+		t.Fatalf("unexpected restored catalog: %+v (%v)", entries, err)
+	}
+	if state := a.queue.status(); state != (queueStatus{Paused: true, Pending: 1}) {
+		t.Fatalf("unexpected restored queue: %+v", state)
+	}
+}
 
 func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
 	var rejectPageTwo atomic.Bool

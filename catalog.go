@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"time"
 )
+
+var errCreatorExists = errors.New("该 UID 已添加")
 
 type snapshot struct {
 	SyncedAt time.Time `json:"syncedAt"`
@@ -48,28 +51,89 @@ func openCatalog(dir, configured string) (*catalog, error) {
 		}
 		uid, label, _ := strings.Cut(entry, ":")
 		uid, label = strings.TrimSpace(uid), strings.TrimSpace(label)
-		id, err := strconv.ParseUint(uid, 10, 64)
-		if err != nil || id == 0 || strconv.FormatUint(id, 10) != uid {
+		if !validCreatorUID(uid) {
 			return nil, fmt.Errorf("BILI_CREATORS 包含无效 UID %q", uid)
 		}
 		if c.byUID[uid] != nil {
 			return nil, fmt.Errorf("BILI_CREATORS 重复配置了 UID %s", uid)
 		}
-		entry := &creator{UID: uid, Label: label, Status: "idle", videos: []video{}}
-		data, err := os.ReadFile(c.snapshotPath(uid))
-		if err == nil {
-			var saved snapshot
-			if err := json.Unmarshal(data, &saved); err != nil || saved.SyncedAt.IsZero() {
-				return nil, fmt.Errorf("无法读取 UID %s 的投稿快照", uid)
-			}
-			entry.apply(saved)
-		} else if !errors.Is(err, os.ErrNotExist) {
+		entry, err := c.loadCreator(uid, label)
+		if err != nil {
 			return nil, err
 		}
-		c.creators = append(c.creators, entry)
-		c.byUID[uid] = entry
+		c.registerCreator(entry)
 	}
 	return c, nil
+}
+
+func validCreatorUID(uid string) bool {
+	id, err := strconv.ParseUint(uid, 10, 64)
+	return err == nil && id != 0 && strconv.FormatUint(id, 10) == uid
+}
+
+func (c *catalog) loadCreator(uid, label string) (*creator, error) {
+	entry := &creator{UID: uid, Label: label, Status: "idle", videos: []video{}}
+	data, err := os.ReadFile(c.snapshotPath(uid))
+	if errors.Is(err, os.ErrNotExist) {
+		return entry, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var saved snapshot
+	if err := json.Unmarshal(data, &saved); err != nil || saved.SyncedAt.IsZero() {
+		return nil, fmt.Errorf("无法读取 UID %s 的投稿快照", uid)
+	}
+	entry.apply(saved)
+	return entry, nil
+}
+
+func (c *catalog) registerCreator(entry *creator) {
+	c.creators = append(c.creators, entry)
+	c.byUID[entry.UID] = entry
+}
+
+func (c *catalog) restoreAddedCreators(db *sql.DB) error {
+	rows, err := db.Query("SELECT uid, label FROM added_creators ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid, label string
+		if err := rows.Scan(&uid, &label); err != nil {
+			return err
+		}
+		if c.byUID[uid] != nil {
+			continue
+		}
+		if !validCreatorUID(uid) {
+			return fmt.Errorf("已保存的 UP 主包含无效 UID %q", uid)
+		}
+		entry, err := c.loadCreator(uid, label)
+		if err != nil {
+			return err
+		}
+		c.registerCreator(entry)
+	}
+	return rows.Err()
+}
+
+func (c *catalog) addCreator(db *sql.DB, uid, label string) (creator, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.byUID[uid] != nil {
+		return creator{}, errCreatorExists
+	}
+	entry, err := c.loadCreator(uid, label)
+	if err != nil {
+		return creator{}, err
+	}
+	if _, err := db.Exec("INSERT INTO added_creators (uid, label) VALUES (?, ?)", uid, label); err != nil {
+		return creator{}, err
+	}
+	c.registerCreator(entry)
+	return *entry, nil
 }
 
 func (c *creator) apply(saved snapshot) {

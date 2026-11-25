@@ -73,6 +73,11 @@ func (q *syncQueue) restore() error {
 			id INTEGER PRIMARY KEY,
 			uid TEXT NOT NULL UNIQUE
 		);
+		CREATE TABLE IF NOT EXISTS added_creators (
+			id INTEGER PRIMARY KEY,
+			uid TEXT NOT NULL UNIQUE,
+			label TEXT NOT NULL
+		);
 		CREATE TABLE IF NOT EXISTS video_game_matches (
 			uid TEXT NOT NULL, bvid TEXT NOT NULL, title TEXT NOT NULL,
 			game TEXT, search_title TEXT NOT NULL, model TEXT NOT NULL, platform_keys TEXT NOT NULL DEFAULT '{}',
@@ -92,6 +97,9 @@ func (q *syncQueue) restore() error {
 	}
 	if err := q.db.QueryRow("SELECT paused FROM sync_queue_settings WHERE id = 1").Scan(&q.paused); err != nil {
 		return err
+	}
+	if err := q.catalog.restoreAddedCreators(q.db); err != nil {
+		return fmt.Errorf("读取界面添加的 UP 主: %w", err)
 	}
 	rows, err := q.db.Query("SELECT uid FROM sync_queue_jobs ORDER BY id")
 	if err != nil {

@@ -48,7 +48,8 @@ h1, h2, h3, p { margin: 0; }
   padding: 42px clamp(20px, 5vw, 66px) 56px;
 }
 .sidebar { align-self: start; }
-.sidebar h2 { margin: 8px 0 16px; font-size: 14px; color: var(--muted); }
+.sidebar-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.sidebar h2 { font-size: 14px; color: var(--muted); }
 .sidebar nav { display: grid; gap: 7px; }
 .creator {
   display: flex;
@@ -125,9 +126,9 @@ dialog { width: min(620px, calc(100% - 32px)); max-height: calc(100% - 32px); pa
 dialog::backdrop { background: #142a40a0; }
 .dialog-body { padding: clamp(16px, 4vw, 26px); }
 .analysis-title { margin: 15px 0; color: var(--muted); overflow-wrap: anywhere; }
-.merge-form { display: grid; gap: 10px; margin-top: 15px; }
-.merge-form input, .merge-form select { padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
-.merge-form button { justify-self: start; }
+.dialog-form { display: grid; gap: 10px; margin-top: 15px; }
+.dialog-form input, .dialog-form select { min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.dialog-form button { justify-self: start; }
 .analysis-result, .dialog-body .error { margin: 16px 0 0; }
 .analysis-result { padding: 14px; border-radius: 8px; background: #f1f6fa; }
 .analysis-result h3 { margin-bottom: 8px; font-size: 16px; }
