@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 )
 
 type videoCollection struct {
@@ -279,6 +281,42 @@ func (a app) readVideoCollection(id int64) (videoCollection, error) {
 	members := result.Items[1:]
 	sort.SliceStable(members, func(i, j int) bool { return members[i].PublishedAt > members[j].PublishedAt })
 	return result, nil
+}
+
+func (a app) setVideoCollectionTitle(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "集合 ID 无效")
+		return
+	}
+	var input struct {
+		Title string `json:"title"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if json.NewDecoder(r.Body).Decode(&input) != nil {
+		writeError(w, http.StatusBadRequest, "请提供有效的集合标题")
+		return
+	}
+	input.Title = strings.TrimSpace(input.Title)
+	if input.Title == "" || utf8.RuneCountInString(input.Title) > 200 {
+		writeError(w, http.StatusBadRequest, "请输入集合标题，最多 200 个字符")
+		return
+	}
+	c := a.catalog
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err = a.queue.db.QueryRowContext(r.Context(), "UPDATE video_collections SET title = ? WHERE id = ? RETURNING title", input.Title, id).Scan(&input.Title)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "找不到视频集合")
+		return
+	}
+	if err != nil {
+		log.Printf("rename video collection: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法保存集合标题")
+		return
+	}
+	c.collectionTitles[id] = input.Title
+	writeJSON(w, http.StatusOK, input)
 }
 
 func (a app) setVideoCollectionMain(w http.ResponseWriter, r *http.Request) {

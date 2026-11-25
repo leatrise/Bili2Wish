@@ -7,6 +7,10 @@ const collection = ref(null)
 const loading = ref(true)
 const error = ref('')
 const updatingMain = ref(false)
+const renameDialog = ref(null)
+const draftTitle = ref('')
+const renameError = ref('')
+const renaming = ref(false)
 const controller = new AbortController()
 const title = computed(() => collection.value?.title || `合集 #${props.id}`)
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
@@ -49,6 +53,31 @@ async function makeMain(item) {
   }
 }
 
+function openRename() {
+  draftTitle.value = collection.value.title
+  renameError.value = ''
+  renameDialog.value.showModal()
+}
+
+async function renameCollection() {
+  renaming.value = true
+  renameError.value = ''
+  try {
+    const result = await request('/title', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: draftTitle.value.trim() }),
+    })
+    collection.value.title = result.title
+    document.title = `${title.value} · Bili2Wish`
+    renameDialog.value.close()
+  } catch (err) {
+    if (!controller.signal.aborted) renameError.value = err.message
+  } finally {
+    renaming.value = false
+  }
+}
+
 onMounted(load)
 onUnmounted(() => controller.abort())
 </script>
@@ -69,6 +98,7 @@ onUnmounted(() => controller.abort())
           <img v-if="collection.cover" :key="collection.cover" :src="collection.cover" alt="" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
         </a>
         <h1>{{ title }}</h1>
+        <button class="text-button" :disabled="updatingMain" @click="openRename">修改名称</button>
         <p class="muted">{{ collection.items.length }} 个视频</p>
         <a class="primary home-link watch-button" :href="videoDetailURL(collection.main)">查看主视频</a>
       </aside>
@@ -94,6 +124,19 @@ onUnmounted(() => controller.abort())
       </ol>
     </div>
   </main>
+
+  <dialog ref="renameDialog" aria-labelledby="rename-heading" @cancel="renaming && $event.preventDefault()">
+    <form class="dialog-form" @submit.prevent="renameCollection">
+      <h2 id="rename-heading">修改合集名称</h2>
+      <label for="collection-name">合集名称</label>
+      <input id="collection-name" v-model="draftTitle" required autofocus :disabled="renaming" />
+      <p v-if="renameError" class="notice error" role="alert">{{ renameError }}</p>
+      <div class="rename-actions">
+        <button type="submit" class="primary" :disabled="renaming || !draftTitle.trim()">{{ renaming ? '保存中…' : '保存' }}</button>
+        <button type="button" class="secondary" :disabled="renaming" @click="renameDialog.close()">取消</button>
+      </div>
+    </form>
+  </dialog>
 </template>
 
 <style scoped>
@@ -105,6 +148,7 @@ onUnmounted(() => controller.abort())
 .playlist-art, .playlist-thumbnail { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: var(--blue-tint); color: var(--blue); text-decoration: none; }
 .playlist-art img, .playlist-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .watch-button { display: inline-block; margin-top: 18px; }
+.rename-actions { display: flex; gap: 8px; }
 .playlist-list { margin: 0; padding: 0; list-style: none; min-width: 0; }
 .playlist-row { display: grid; grid-template-columns: 24px minmax(95px, 160px) minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .playlist-row:first-child { padding-top: 0; }

@@ -64,10 +64,18 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		}
 	}
 	checkLinks(a)
+	collectionURL := "/api/video-collections/" + strconv.FormatInt(id, 10)
+	request(a, "PUT", "/api/video-collections/0/title", `{"title":"新名称"}`, 400)
+	request(a, "PUT", "/api/video-collections/999/title", `{"title":"新名称"}`, 404)
+	request(a, "PUT", collectionURL+"/title", `{"title":"   "}`, 400)
+	request(a, "PUT", collectionURL+"/title", `{"title":"`+strings.Repeat("字", 201)+`"}`, 400)
+	request(a, "PUT", collectionURL+"/title", `{"title":"  修改后的合集  "}`, 200)
+	checkLinks(a)
 	var listing struct{ Items []videoRow }
 	body := request(a, "GET", "/api/creators/123/videos", "", 200)
 	if err := json.Unmarshal([]byte(body), &listing); err != nil || len(listing.Items) != 3 ||
-		listing.Items[0].BVID != "BVone" || listing.Items[0].Status != "merged" || listing.Items[0].MergedInto == nil {
+		listing.Items[0].BVID != "BVone" || listing.Items[0].Status != "merged" || listing.Items[0].MergedInto == nil ||
+		listing.Items[0].CollectionID != id || listing.Items[0].CollectionTitle != "修改后的合集" {
 		t.Fatalf("merged state is missing from listing: %s", body)
 	}
 	data := request(a, "GET", "/api/videos/export", "", 200)
@@ -76,7 +84,6 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	}
 	reopened := open(dir)
 	checkLinks(reopened)
-	collectionURL := "/api/video-collections/" + strconv.FormatInt(id, 10)
 	if page := request(reopened, "GET", "/collections/"+strconv.FormatInt(id, 10), "", 200); !strings.Contains(page, "Bili2Wish") {
 		t.Fatalf("collection permalink did not serve the frontend: %s", page)
 	}
@@ -86,7 +93,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	var detail videoRow
 	body = request(reopened, "GET", "/api/creators/123/videos/BVone", "", 200)
 	if err := json.Unmarshal([]byte(body), &detail); err != nil || detail.Title != "第一条" || detail.Description != "视频简介" ||
-		detail.UID != "123" || detail.CollectionID != id || detail.MergedInto == nil {
+		detail.UID != "123" || detail.CollectionID != id || detail.MergedInto == nil || detail.CollectionTitle != "修改后的合集" {
 		t.Fatalf("video detail lost metadata or collection information: %s", body)
 	}
 	request(reopened, "GET", "/api/creators/456/videos/BVone", "", 404)
@@ -114,20 +121,21 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	var importedCollection videoCollection
 	body = request(imported, "GET", collectionURL, "", 200)
 	if err := json.Unmarshal([]byte(body), &importedCollection); err != nil || importedCollection.ID != id ||
-		importedCollection.Title != "首个集合" || importedCollection.Cover != "https://example.test/main-cover" || len(importedCollection.Members) != 3 {
+		importedCollection.Title != "修改后的合集" || importedCollection.Cover != "https://example.test/main-cover" || len(importedCollection.Members) != 3 {
 		t.Fatalf("CSV did not restore the collection: %s", body)
 	}
 	request(imported, "POST", "/api/videos/import", "uid,bvid,title,description,pic,author,length,created\n123,BVone,Updated,,,,,0\n", 200)
 	checkLinks(imported)
 	request(imported, "POST", "/api/videos/import", "uid,bvid,title,description,pic,author,length,created,status,merged_into_uid,merged_into_bvid\n123,BVone,Updated,,,,,0,merged,456,BVmain\n", 200)
 	checkLinks(imported)
-	if imported.catalog.collectionTitles[id] != "首个集合" {
+	if imported.catalog.collectionTitles[id] != "修改后的合集" {
 		t.Fatal("legacy CSV overwrote the collection title")
 	}
 
 	collision := open(t.TempDir())
 	collision.catalog.byUID["123"].videos = []video{{BVID: "BVexisting"}, {BVID: "BVextra"}}
-	request(collision, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVextra"}],"target":{"uid":"123","bvid":"BVexisting"},"title":"已有集合"}`, 200)
+	request(collision, "POST", "/api/videos/merge", `{"sources":[{"uid":"123","bvid":"BVextra"}],"target":{"uid":"123","bvid":"BVexisting"}}`, 200)
+	request(collision, "PUT", collectionURL+"/title", `{"title":"已有集合"}`, 200)
 	request(collision, "POST", "/api/videos/import", data, 200)
 	if collision.catalog.collectionTitles[id] != "已有集合" || collision.catalog.collections[videoKey{"456", "BVmain"}] == id {
 		t.Fatal("import reused an occupied collection ID")
