@@ -83,6 +83,7 @@ const result = ref(null)
 const analysisError = ref('')
 const analyzing = ref(false)
 let analysisRequest
+let currentPage = 1
 let listRequest
 let selectAllRequest
 let pollTimer
@@ -121,9 +122,9 @@ async function refreshCreators() {
       const previousSync = creator.value?.syncedAt
       creators.value = entries
       if (!creator.value && entries.length) {
-        selectCreator(entries[0].uid)
+        restoreLocation()
       } else if (creator.value?.syncedAt !== previousSync) {
-        loadVideos(listing.value.page)
+        loadVideos(currentPage)
       }
     }
   } catch (error) {
@@ -219,15 +220,37 @@ async function importVideos(mode) {
   refreshCreators()
 }
 
-function selectCreator(nextUID) {
+function writeLocation(replace = false) {
+  const url = new URL(window.location.href)
+  url.searchParams.set('uid', uid.value)
+  if (query.value) url.searchParams.set('search', query.value)
+  else url.searchParams.delete('search')
+  url.searchParams.delete('page')
+  url.searchParams.append('page', String(currentPage))
+  if (url.href === window.location.href) return
+  if (replace) history.replaceState(history.state, '', url)
+  else history.pushState(null, '', url)
+}
+
+function restoreLocation() {
+  if (!creators.value.length) return
+  const params = new URLSearchParams(window.location.search)
+  const entry = creators.value.find(item => item.uid === params.get('uid')) || creators.value[0]
+  const rawPage = params.get('page') || ''
+  const page = Number(rawPage)
+  selectCreator(entry.uid, (params.get('search') || '').trim(),
+    /^[1-9]\d*$/.test(rawPage) && Number.isSafeInteger(page) ? page : 1, true)
+}
+
+function selectCreator(nextUID, term = '', page = 1, replace = false) {
   cancelSearchSelection()
   uid.value = nextUID
   mergeSelection.value = []
-  search.value = ''
-  query.value = ''
+  search.value = term
+  query.value = term
   syncError.value = ''
   listing.value = { items: [], page: 1, pages: 1, count: 0 }
-  loadVideos(1)
+  navigatePage(page, replace)
 }
 
 function toggleMultiSelect() {
@@ -305,7 +328,7 @@ async function mergeVideos() {
     })
     toggleMultiSelect()
     mergeDialog.value.close()
-    await loadVideos(listing.value.page)
+    await loadVideos(currentPage)
   } catch (error) {
     mergeError.value = error.message
   } finally {
@@ -322,7 +345,7 @@ async function makeMainVideo(item) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: item.uid || uid.value, bvid: item.bvid }),
     })
-    await loadVideos(listing.value.page)
+    await loadVideos(currentPage)
     if (collectionDialog.value.open) await loadCollection(item.collectionId)
   } catch (error) {
     mainChangeError.value = error.message
@@ -353,6 +376,12 @@ async function loadCollection(id) {
   }
 }
 
+function navigatePage(page, replace = false) {
+  currentPage = page
+  writeLocation(replace)
+  loadVideos(page)
+}
+
 async function loadVideos(page) {
   listRequest?.abort()
   const controller = new AbortController()
@@ -364,7 +393,13 @@ async function loadVideos(page) {
     const data = await request(`/creators/${uid.value}/videos?${params}`, {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     })
-    if (listRequest === controller) listing.value = data
+    if (listRequest === controller) {
+      listing.value = data
+      if (data.page !== currentPage) {
+        currentPage = data.page
+        writeLocation(true)
+      }
+    }
   } catch (error) {
     if (!controller.signal.aborted) listError.value = error.message
   } finally {
@@ -388,7 +423,7 @@ async function syncCreator() {
 function filterVideos() {
   cancelSearchSelection()
   query.value = search.value.trim()
-  loadVideos(1)
+  navigatePage(1)
 }
 
 function openAnalysis(item) {
@@ -427,11 +462,13 @@ async function analyze() {
 }
 
 onMounted(() => {
+  window.addEventListener('popstate', restoreLocation)
   refreshCreators()
   pollTimer = window.setInterval(refreshCreators, 2500)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('popstate', restoreLocation)
   window.clearInterval(pollTimer)
   listRequest?.abort()
   selectAllRequest?.abort()
@@ -541,7 +578,7 @@ onUnmounted(() => {
           <input v-model="search" placeholder="搜索视频、合集或 BV 号" aria-label="搜索视频、合集或 BV 号" type="search" />
           <button class="secondary">搜索</button>
         </form>
-        <p v-if="listError" class="notice error" role="alert">{{ listError }} <button class="text-button" @click="loadVideos(listing.page)">重试</button></p>
+        <p v-if="listError" class="notice error" role="alert">{{ listError }} <button class="text-button" @click="loadVideos(currentPage)">重试</button></p>
         <div v-else-if="listLoading && !listing.items.length" class="empty" role="status">正在加载视频…</div>
         <div v-else-if="!listing.items.length" class="empty">
           <span class="empty-icon" aria-hidden="true">▶</span>
@@ -576,9 +613,9 @@ onUnmounted(() => {
           </article>
         </div>
         <nav v-if="listing.pages > 1" class="pagination" aria-label="视频分页">
-          <button class="secondary" :disabled="listing.page === 1 || listLoading" @click="loadVideos(listing.page - 1)">上一页</button>
+          <button class="secondary" :disabled="listing.page === 1 || listLoading" @click="navigatePage(listing.page - 1)">上一页</button>
           <span>{{ listing.page }} / {{ listing.pages }} 页</span>
-          <button class="secondary" :disabled="listing.page === listing.pages || listLoading" @click="loadVideos(listing.page + 1)">下一页</button>
+          <button class="secondary" :disabled="listing.page === listing.pages || listLoading" @click="navigatePage(listing.page + 1)">下一页</button>
         </nav>
       </template>
     </main>
