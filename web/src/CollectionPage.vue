@@ -214,7 +214,8 @@ onUnmounted(() => controller.abort())
 .playlist-video-title:hover { color: var(--blue); }
 .playlist-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; }
 .main-label { color: var(--blue); font-weight: 650; }
-.playlist-action { white-space: nowrap; }
+.playlist-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.playlist-action button { white-space: nowrap; }
 
 @media (max-width: 780px) {
   .playlist-layout { grid-template-columns: minmax(0, 1fr); }
