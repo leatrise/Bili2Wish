@@ -37,18 +37,24 @@ const selectingAll = ref(false)
 const savingWatched = ref(false)
 const watchMessage = ref('')
 function chooseWatchStatus(event) {
-  const watched = event.target.value === 'watched'
+  const value = event.target.value
   event.target.value = ''
-  markSelected(watched)
+  markSelected(value)
 }
 
-async function markSelected(watched) {
+async function markSelected(value) {
   savingWatched.value = true
   selectionError.value = watchMessage.value = ''
   const videos = mergeSelection.value.map(decodeSelection)
   try {
+    if (value === 'watched' || value === 'unwatched') {
+    const watched = value === 'watched'
     await request('/videos/watched', {method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ videos, watched })})
     watchMessage.value = `已将 ${videos.length} 个视频标记为${watched ? '已观看' : '未观看'}`
+    } else {
+      await request('/videos/interest', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos, interest:value === 'clear' ? '' : value})})
+      watchMessage.value = '已更新所选游戏的兴趣度'
+    }
   } catch (err) { selectionError.value = err.message }
   finally { savingWatched.value = false }
 }
@@ -493,6 +499,7 @@ onUnmounted(() => {
           <option value="" disabled selected>标记为</option>
           <option value="watched">已观看</option>
           <option value="unwatched">未观看</option>
+          <optgroup label="游戏兴趣度"><option value="like">喜欢</option><option value="dislike">不感兴趣</option><option value="owned">已拥有</option><option value="clear">清除兴趣度</option></optgroup>
         </select>
         <button v-if="mergeSelection.length > 1" class="primary" :disabled="selectingAll" @click="openMerge(true)">编组（{{ mergeSelection.length }}）</button>
         <button v-if="mergeSelection.length" class="secondary" :disabled="selectingAll" @click="openMerge()">合并到已有视频</button>

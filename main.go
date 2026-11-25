@@ -88,6 +88,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/creators/{uid}/video-ids", a.listVideoIDs)
 	mux.HandleFunc("GET /api/videos/export", a.exportVideos)
 	mux.HandleFunc("POST /api/videos/import", a.importVideos)
+	mux.HandleFunc("PUT /api/videos/interest", a.setGameInterest)
 	mux.HandleFunc("PUT /api/videos/watched", a.setWatched)
 	mux.HandleFunc("POST /api/videos/merge", a.mergeVideos)
 	mux.HandleFunc("GET /api/video-collections/{id}", a.getVideoCollection)
@@ -258,12 +259,20 @@ func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "无法读取视频的游戏识别结果")
 		return
 	}
+	var interest string
+	if match != nil && match.Game != nil {
+		if err := a.queue.db.QueryRow("SELECT COALESCE((SELECT interest FROM game_interests WHERE game=?),'')", *match.Game).Scan(&interest); err != nil {
+			writeError(w, 500, "无法读取游戏兴趣度")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		videoRow
+		Interest     string     `json:"interest"`
 		Watched      bool       `json:"watched"`
 		GameMatch    *gameMatch `json:"gameMatch,omitempty"`
 		AIConfigured bool       `json:"aiConfigured"`
-	}{videoRow: row, Watched: watched, GameMatch: match, AIConfigured: a.ai.endpoint != ""})
+	}{videoRow: row, Interest: interest, Watched: watched, GameMatch: match, AIConfigured: a.ai.endpoint != ""})
 }
 
 func (a app) setWatched(w http.ResponseWriter, r *http.Request) {
@@ -303,6 +312,66 @@ func (a app) setWatched(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"watched": *input.Watched})
+}
+
+func (a app) setGameInterest(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Videos   []videoKey
+		Interest *string
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&input); err != nil || input.Interest == nil || len(input.Videos) == 0 {
+		writeError(w, 400, "请选择视频和兴趣度")
+		return
+	}
+	switch *input.Interest {
+	case "", "like", "dislike", "owned":
+	default:
+		writeError(w, 400, "无效的兴趣度")
+		return
+	}
+	a.catalog.mu.RLock()
+	defer a.catalog.mu.RUnlock()
+	tx, err := a.queue.db.Begin()
+	if err != nil {
+		writeError(w, 500, "无法保存游戏兴趣度")
+		return
+	}
+	defer tx.Rollback()
+	games := map[string]bool{}
+	for _, key := range input.Videos {
+		v, found := a.catalog.findVideoLocked(key)
+		if !found {
+			writeError(w, 404, "找不到视频 "+key.BVID)
+			return
+		}
+		var game string
+		err := tx.QueryRow("SELECT COALESCE((SELECT game FROM video_game_matches WHERE uid=? AND bvid=? AND title=?),'')", key.UID, key.BVID, v.Title).Scan(&game)
+		if err != nil {
+			writeError(w, 500, "无法读取游戏名称")
+			return
+		}
+		if game == "" {
+			writeError(w, 400, "请先识别游戏："+key.BVID)
+			return
+		}
+		games[game] = true
+	}
+	for game := range games {
+		if *input.Interest == "" {
+			_, err = tx.Exec("DELETE FROM game_interests WHERE game=?", game)
+		} else {
+			_, err = tx.Exec("INSERT INTO game_interests(game,interest) VALUES(?,?) ON CONFLICT(game) DO UPDATE SET interest=excluded.interest", game, *input.Interest)
+		}
+		if err != nil {
+			writeError(w, 500, "无法保存游戏兴趣度")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, 500, "无法保存游戏兴趣度")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"interest": *input.Interest})
 }
 
 func videoMatches(item video, query string) bool {

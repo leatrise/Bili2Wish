@@ -63,7 +63,8 @@ func openSyncQueue(c *catalog, bili bilibiliClient) (*syncQueue, error) {
 
 func (q *syncQueue) restore() error {
 	if _, err := q.db.Exec(`
-		CREATE TABLE IF NOT EXISTS watched_videos (uid TEXT NOT NULL, bvid TEXT NOT NULL, PRIMARY KEY(uid,bvid));
+		CREATE TABLE IF NOT EXISTS game_interests (game TEXT PRIMARY KEY, interest TEXT NOT NULL CHECK(interest IN ('like','dislike','owned')));
+        CREATE TABLE IF NOT EXISTS watched_videos (uid TEXT NOT NULL, bvid TEXT NOT NULL, PRIMARY KEY(uid,bvid));
         CREATE TABLE IF NOT EXISTS sync_queue_settings (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			paused INTEGER NOT NULL CHECK (paused IN (0, 1))

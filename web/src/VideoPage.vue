@@ -43,6 +43,21 @@ onUnmounted(() => controller.abort())
 
 const savingWatched = ref(false)
 const watchError = ref('')
+async function changeInterest(event) {
+  const control = event.target
+  const interest = control.value
+  control.value = video.value.interest
+  savingWatched.value = true
+  watchError.value = ''
+  try {
+    const {uid,bvid} = video.value
+    const response = await fetch('/api/videos/interest', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos:[{uid,bvid}], interest})})
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || '保存失败')
+    video.value.interest = result.interest
+  } catch (err) { watchError.value = err.message }
+  finally { savingWatched.value = false }
+}
 async function toggleWatched() {
   savingWatched.value = true
   watchError.value = ''
@@ -67,7 +82,11 @@ async function identifyGame() {
     })
     const result = await response.json().catch(() => null)
     if (!response.ok || !result) throw new Error(result?.error || `识别游戏失败（HTTP ${response.status}）`)
-    video.value.gameMatch = result
+    if (video.value.gameMatch?.game !== result.game) {
+      const detail = await fetch(`/api/creators/${props.uid}/videos/${props.bvid}`)
+      if (!detail.ok) throw new Error('无法刷新游戏兴趣度')
+      video.value = await detail.json()
+    } else video.value.gameMatch = result
   } catch (err) {
     if (!controller.signal.aborted) identificationError.value = err.message
   } finally {
@@ -122,6 +141,7 @@ async function identifyGame() {
           <p v-if="identificationError" class="notice error" role="alert">{{ identificationError }}</p>
           <template v-if="video.gameMatch?.game">
             <p class="game-name">{{ video.gameMatch.game }}</p>
+            <label>游戏兴趣度 <select class="secondary" :value="video.interest" :disabled="savingWatched" @change="changeInterest"><option value="">未标记</option><option value="like">喜欢</option><option value="dislike">不感兴趣</option><option value="owned">已拥有</option></select></label>
             <nav v-if="platformLinks.length" class="platform-links" aria-label="游戏商品详情页">
               <a v-for="platform in platformLinks" :key="platform.name" class="secondary detail-link" :href="platform.url" target="_blank" rel="noopener noreferrer">{{ platform.name }} ↗</a>
             </nav>
