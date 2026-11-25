@@ -94,6 +94,18 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		}
 	}
 	assertMarks(a)
+	const memberURL = "/api/creators/123/videos/BVtwo"
+	const noteBody = `{"note":"=第一行,\n第二行"}`
+	request(a, "PUT", memberURL+"/note", noteBody, 200)
+	checkNote := func(a app, path, want string) {
+		t.Helper()
+		var detail struct{ Note *string }
+		body := request(a, "GET", path, "", 200)
+		if err := json.Unmarshal([]byte(body), &detail); err != nil || detail.Note == nil || *detail.Note != want {
+			t.Fatalf("unexpected note at %s: %s", path, body)
+		}
+	}
+	checkNote(a, "/api/creators/456/videos/BVmain", "")
 	data := request(a, "GET", "/api/videos/export", "", 200)
 	if err := a.queue.db.Close(); err != nil {
 		t.Fatal(err)
@@ -161,6 +173,14 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	imported := open(t.TempDir())
 	request(imported, "POST", "/api/videos/import", data, 200)
 	assertMarks(imported)
+	checkNote(imported, memberURL, "=第一行,\n第二行")
+	request(imported, "PUT", memberURL+"/note", `{"note":"本地备注"}`, 200)
+	request(imported, "POST", "/api/videos/import?uid=123&mode=compatible", data, 200)
+	checkNote(imported, memberURL, "本地备注")
+	request(imported, "POST", "/api/videos/import", "uid,bvid,title,description,pic,author,length,created\n123,BVtwo,旧格式,,,,,0\n", 200)
+	checkNote(imported, memberURL, "本地备注")
+	request(imported, "PUT", memberURL+"/note", `{"note":""}`, 200)
+	checkNote(imported, memberURL, "")
 	checkLinks(imported)
 	var importedCollection videoCollection
 	body = request(imported, "GET", collectionURL, "", 200)

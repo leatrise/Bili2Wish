@@ -631,6 +631,7 @@ onUnmounted(() => {
         <p class="muted">{{ pendingImport.file.name }} · {{ pendingImport.targetCreatorUID ? `UID ${pendingImport.targetCreatorUID}` : '按 CSV 中的 UP 主导入' }}</p>
         <p><strong>覆盖</strong>按 CSV 更新视频的编组，表中标为未编组的视频会退出原编组。</p>
         <p><strong>兼容</strong>保留已有编组，给未编组的视频补充 CSV 中的编组。</p>
+        <p>如果 CSV 含备注列，覆盖导入会按该列更新备注，空值会清除备注；兼容导入只补充缺失的备注。</p>
         <div class="heading-actions">
           <button class="secondary" @click="importVideos('compatible')">兼容导入</button>
           <button class="primary" @click="importVideos('overwrite')">覆盖导入</button>

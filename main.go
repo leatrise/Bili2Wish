@@ -85,6 +85,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("POST /api/creators/{uid}/sync", a.startSync)
 	mux.HandleFunc("GET /api/creators/{uid}/videos", a.listVideos)
 	mux.HandleFunc("GET /api/creators/{uid}/videos/{bvid}", a.getVideo)
+	mux.HandleFunc("PUT /api/creators/{uid}/videos/{bvid}/note", a.setVideoNote)
 	mux.HandleFunc("GET /api/creators/{uid}/video-ids", a.listVideoIDs)
 	mux.HandleFunc("GET /api/videos/export", a.exportVideos)
 	mux.HandleFunc("POST /api/videos/import", a.importVideos)
@@ -273,13 +274,19 @@ func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var note string
+	if err := a.queue.db.QueryRow("SELECT COALESCE((SELECT note FROM video_notes WHERE uid=? AND bvid=?),'')", key.UID, key.BVID).Scan(&note); err != nil {
+		writeError(w, 500, "无法读取备注")
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		videoRow
+		Note         string     `json:"note"`
 		Interest     string     `json:"interest"`
 		Watched      bool       `json:"watched"`
 		GameMatch    *gameMatch `json:"gameMatch,omitempty"`
 		AIConfigured bool       `json:"aiConfigured"`
-	}{videoRow: row, Interest: interest, Watched: watched, GameMatch: match, AIConfigured: a.ai.endpoint != ""})
+	}{videoRow: row, Note: note, Interest: interest, Watched: watched, GameMatch: match, AIConfigured: a.ai.endpoint != ""})
 }
 
 func (c *catalog) markTargetsLocked(videos []videoKey, collectionID int64) (map[int64]bool, []videoKey, bool) {

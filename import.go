@@ -109,10 +109,17 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(data.notes) > 0 {
+		if err := a.saveVideoNotes(data.notes, mode == "compatible"); err != nil {
+			writeError(w, 500, "视频已导入，备注保存失败")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]int{"imported": imported})
 }
 
 type videoCSVImport struct {
+	notes         map[videoKey]string
 	hasProductIDs bool
 	hasStatus     bool
 	videos        map[string]map[string]video
@@ -213,7 +220,8 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 	if err != nil {
 		return nil, fmt.Errorf("无法读取 CSV 表头: %w", err)
 	}
-	withMarks := slices.Equal(header, videoCSVColumns)
+	withNotes := slices.Equal(header, videoCSVColumns)
+	withMarks := withNotes || slices.Equal(header, markedVideoCSVColumns)
 	withProducts := withMarks || slices.Equal(header, productVideoCSVColumns)
 	withGames := withProducts || slices.Equal(header, legacyGameCSVColumns)
 	withCollections := withGames || slices.Equal(header, collectionVideoCSVColumns)
@@ -224,13 +232,14 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 	groups := map[string]map[string]video{}
 	links := map[videoKey]videoKey{}
 	collections := map[videoKey]collectionUpdate{}
+	notes := map[videoKey]string{}
 	mainByID := map[int64]videoKey{}
 	matches := map[videoKey]storedGameMatch{}
 	for row := 2; ; row++ {
 		cells, err := reader.Read()
 		if err == io.EOF {
 			return &videoCSVImport{hasProductIDs: withProducts, hasStatus: withStatus && readGroups,
-				videos: groups, links: links, collections: collections, matches: matches}, nil
+				notes: notes, videos: groups, links: links, collections: collections, matches: matches}, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("无法读取第 %d 条 CSV 记录: %w", row, err)
@@ -252,6 +261,9 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 			Duration: originalCSVText(cells[6]), PublishedAt: created,
 		}
 		source := videoKey{uid, bvid}
+		if withNotes {
+			notes[source] = originalCSVText(cells[len(header)-1])
+		}
 		if withGames {
 			match, err := readCSVGameMatch(groups[uid][bvid].Title, cells[13:])
 			if err != nil {

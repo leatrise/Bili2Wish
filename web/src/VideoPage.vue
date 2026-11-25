@@ -5,6 +5,11 @@ import { bilibiliVideoURL } from './videoLinks'
 
 const props = defineProps({ uid: { type: String, required: true }, bvid: { type: String, required: true } })
 const video = ref(null)
+const noteDraft = ref('')
+const savedNote = ref('')
+const savingNote = ref(false)
+const noteError = ref('')
+const noteMessage = ref('')
 const error = ref('')
 const identifying = ref(false)
 const identificationError = ref('')
@@ -35,12 +40,34 @@ onMounted(async () => {
     const result = await response.json().catch(() => null)
     if (!response.ok || !result) throw new Error(result?.error || `加载视频详情失败（HTTP ${response.status}）`)
     video.value = result
+    noteDraft.value = savedNote.value = result.note
     document.title = `${result.title || result.bvid} · Bili2Wish`
   } catch (err) {
     if (!controller.signal.aborted) error.value = err.message
   }
 })
 onUnmounted(() => controller.abort())
+
+async function saveNote() {
+  savingNote.value = true
+  noteError.value = noteMessage.value = ''
+  try {
+    const response = await fetch(`/api/creators/${props.uid}/videos/${props.bvid}/note`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: noteDraft.value }),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+    })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || '备注保存失败')
+    savedNote.value = result.note
+    noteMessage.value = '备注已保存'
+  } catch (err) {
+    if (!controller.signal.aborted) noteError.value = err.message
+  } finally {
+    savingNote.value = false
+  }
+}
 
 async function identifyGame() {
   identifying.value = true
@@ -97,6 +124,13 @@ async function identifyGame() {
           <div v-if="video.length"><dt>时长</dt><dd>{{ video.length }}</dd></div>
           <div v-if="video.collectionId"><dt>所属合集</dt><dd><a :href="`/collections/${video.collectionId}`">{{ video.collectionTitle || `合集 #${video.collectionId}` }}</a></dd></div>
         </dl>
+        <form class="video-note" @submit.prevent="saveNote">
+          <label for="video-note">视频备注</label>
+          <textarea id="video-note" v-model="noteDraft" rows="4" :disabled="savingNote" @input="noteMessage = noteError = ''"></textarea>
+          <button class="secondary" :disabled="savingNote || noteDraft === savedNote">{{ savingNote ? '保存中…' : '保存备注' }}</button>
+          <span v-if="noteMessage" class="muted" role="status">{{ noteMessage }}</span>
+          <span v-if="noteError" role="alert">{{ noteError }}</span>
+        </form>
         <section class="description" aria-labelledby="video-description">
           <h2 id="video-description">简介</h2>
           <p v-if="video.description?.trim()">{{ video.description }}</p>
@@ -138,6 +172,10 @@ async function identifyGame() {
 .detail-metadata dt { color: var(--muted); font-size: 13px; }
 .detail-metadata dd { margin: 4px 0 0; overflow-wrap: anywhere; }
 .description { border-top: 1px solid var(--line); padding-top: 17px; }
+.video-note { display: grid; gap: 8px; margin: 16px 0; }
+.video-note label { font-weight: 650; }
+.video-note textarea { box-sizing: border-box; width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; font: inherit; }
+.video-note button { justify-self: start; }
 .description h2 { margin-bottom: 9px; font-size: 18px; }
 .description p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .game-section { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 17px; }

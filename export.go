@@ -22,7 +22,9 @@ var legacyGameCSVColumns = slices.Concat(collectionVideoCSVColumns, []string{
 
 var productVideoCSVColumns = slices.Concat(legacyGameCSVColumns, []string{"itad_slug", "steam_appid", "playstation_product_id", "nintendo_slug"})
 
-var videoCSVColumns = slices.Concat(productVideoCSVColumns, []string{"collection_watched", "collection_interest"})
+var markedVideoCSVColumns = slices.Concat(productVideoCSVColumns, []string{"collection_watched", "collection_interest"})
+
+var videoCSVColumns = slices.Concat(markedVideoCSVColumns, []string{"note"})
 
 func (a app) collectionMarksForExport() (map[int64]collectionMarks, error) {
 	rows, err := a.queue.db.Query("SELECT id,watched,interest FROM video_collections")
@@ -83,6 +85,12 @@ func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "无法读取合集标记")
 		return
 	}
+	notes, err := a.videoNotesForExport(uid)
+	if err != nil {
+		c.mu.RUnlock()
+		writeError(w, 500, "无法读取视频备注")
+		return
+	}
 	matches, err := a.gameMatchesForExport(uid)
 	c.mu.RUnlock()
 	if err != nil {
@@ -134,7 +142,7 @@ func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
 				collectionID, collectionTitle,
 				gameStatus, game, searchTitle, model,
 				csvText(keys.ITAD), csvText(keys.Steam), csvText(keys.PlayStation), csvText(keys.Nintendo),
-				ids.ITAD, ids.Steam, ids.PlayStation, ids.Nintendo, watched, interest,
+				ids.ITAD, ids.Steam, ids.PlayStation, ids.Nintendo, watched, interest, csvText(notes[key]),
 			}); err != nil {
 				log.Printf("write video CSV: %v", err)
 				return
