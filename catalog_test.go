@@ -75,6 +75,72 @@ func TestAddCreatorRestoresCatalogAndQueue(t *testing.T) {
 	}
 }
 
+func TestCreatorNamesFromProfileAndSavedVideos(t *testing.T) {
+	dir := t.TempDir()
+	if err := (&catalog{dir: dir}).save("456", snapshot{
+		SyncedAt: time.Now(), Videos: []video{{BVID: "BVexample"}, {BVID: "BVauthor", Author: " 投稿作者 "}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var lookedUp []string
+	bili := bilibiliClient{http: &http.Client{Transport: handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/x/web-interface/card" {
+			t.Fatalf("unexpected profile path: %s", r.URL.Path)
+		}
+		uid := r.URL.Query().Get("mid")
+		lookedUp = append(lookedUp, uid)
+		if uid == "789" {
+			http.Error(w, "rate limited", http.StatusPreconditionFailed)
+			return
+		}
+		fmt.Fprintf(w, `{"code":0,"data":{"card":{"name":" 昵称 %s "}}}`, uid)
+	})}}, base: "https://example.test"}
+	open := func() app {
+		t.Helper()
+		c, err := openCatalog(dir, "123,456")
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := openSyncQueue(c, bili)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = q.db.Close() })
+		return app{catalog: c, queue: q}
+	}
+	a := open()
+	for _, entry := range a.catalog.status() {
+		a.queue.resolveCreatorName(t.Context(), entry)
+	}
+	for _, test := range []struct{ body, name, label string }{
+		{`{"uid":"234"}`, "昵称 234", ""},
+		{`{"uid":"789"}`, "", ""},
+		{`{"uid":"567","label":"自定义"}`, "", "自定义"},
+	} {
+		w := httptest.NewRecorder()
+		a.handler(dir).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/creators", strings.NewReader(test.body)))
+		var entry creator
+		if err := json.Unmarshal(w.Body.Bytes(), &entry); err != nil || w.Code != http.StatusCreated || entry.Name != test.name || entry.Label != test.label {
+			t.Fatalf("unexpected response for %s: %d %s (%v)", test.body, w.Code, w.Body.String(), err)
+		}
+	}
+	if !slices.Equal(lookedUp, []string{"123", "234", "789"}) {
+		t.Fatalf("unexpected upstream lookups: %v", lookedUp)
+	}
+	if err := a.queue.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a = open()
+	wantNames := []string{"昵称 123", "投稿作者", "昵称 234", "", ""}
+	var names []string
+	for _, entry := range a.catalog.status() {
+		names = append(names, entry.Name)
+	}
+	if !slices.Equal(names, wantNames) {
+		t.Fatalf("restored names %q, want %q", names, wantNames)
+	}
+}
+
 func TestCatalogPreservesCompleteSnapshotWhenNextSyncIsRejected(t *testing.T) {
 	var rejectPageTwo atomic.Bool
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -126,6 +126,22 @@ func (b bilibiliClient) signingKey(ctx context.Context) (string, error) {
 	return wbiKey(nav.WBI.Image, nav.WBI.Sub)
 }
 
+func (b bilibiliClient) creatorName(ctx context.Context, uid string) (string, error) {
+	var profile struct {
+		Card struct {
+			Name string `json:"name"`
+		} `json:"card"`
+	}
+	if err := b.get(ctx, "/x/web-interface/card?mid="+uid, "https://space.bilibili.com/"+uid, &profile); err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(profile.Card.Name)
+	if name == "" {
+		return "", errors.New("B 站未返回 UP 主昵称")
+	}
+	return name, nil
+}
+
 func (b bilibiliClient) videos(run *syncRun, uid string, existing map[string]struct{}, progress func(int, int)) ([]video, error) {
 	type pageResult struct {
 		List *struct {

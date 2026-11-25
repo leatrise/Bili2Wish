@@ -78,6 +78,10 @@ func (q *syncQueue) restore() error {
 			uid TEXT NOT NULL UNIQUE,
 			label TEXT NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS creator_names (
+			uid TEXT NOT NULL PRIMARY KEY,
+			name TEXT NOT NULL
+		);
 		CREATE TABLE IF NOT EXISTS video_game_matches (
 			uid TEXT NOT NULL, bvid TEXT NOT NULL, title TEXT NOT NULL,
 			game TEXT, search_title TEXT NOT NULL, model TEXT NOT NULL, platform_keys TEXT NOT NULL DEFAULT '{}',
@@ -101,6 +105,9 @@ func (q *syncQueue) restore() error {
 	if err := q.catalog.restoreAddedCreators(q.db); err != nil {
 		return fmt.Errorf("读取界面添加的 UP 主: %w", err)
 	}
+	if err := q.catalog.restoreCreatorNames(q.db); err != nil {
+		return fmt.Errorf("读取 UP 主昵称: %w", err)
+	}
 	rows, err := q.db.Query("SELECT uid FROM sync_queue_jobs ORDER BY id")
 	if err != nil {
 		return err
@@ -117,6 +124,23 @@ func (q *syncQueue) restore() error {
 		}
 	}
 	return rows.Err()
+}
+
+func (q *syncQueue) resolveCreatorName(ctx context.Context, entry creator) string {
+	if entry.Label != "" || entry.Name != "" {
+		return entry.Name
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	name, err := q.bili.creatorName(ctx, entry.UID)
+	if err == nil {
+		err = q.catalog.saveCreatorName(q.db, entry.UID, name)
+	}
+	if err != nil {
+		log.Printf("resolve Bilibili creator %s name: %v", entry.UID, err)
+		return ""
+	}
+	return name
 }
 
 func (q *syncQueue) status() queueStatus {

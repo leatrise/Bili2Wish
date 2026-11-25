@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,6 +48,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	go func(entries []creator) {
+		for _, entry := range entries {
+			a.queue.resolveCreatorName(context.Background(), entry)
+		}
+	}(catalog.status())
 	server := &http.Server{
 		Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: a.handler(env("WEB_DIR", "web/dist")),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
@@ -137,6 +143,7 @@ func (a app) addCreator(w http.ResponseWriter, r *http.Request) {
 		log.Printf("add creator: %v", err)
 		writeError(w, http.StatusInternalServerError, "无法保存 UP 主")
 	default:
+		entry.Name = a.queue.resolveCreatorName(r.Context(), entry)
 		writeJSON(w, http.StatusCreated, entry)
 	}
 }

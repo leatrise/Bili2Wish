@@ -82,7 +82,7 @@ let queueRevision = 0
 
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-const label = (entry) => entry.label || `UID ${entry.uid}`
+const label = (entry) => entry.label || entry.name || '昵称暂不可用'
 const collectionURL = (item) => `/collections/${item.collectionId}`
 const selectionKey = (item) => `${item.uid || uid.value}:${item.bvid}`
 const decodeSelection = (key) => ({ uid: key.slice(0, key.indexOf(':')), bvid: key.slice(key.indexOf(':') + 1) })
@@ -442,8 +442,8 @@ onUnmounted(() => {
       <nav aria-label="已配置的 UP 主">
         <button v-for="entry in creators" :key="entry.uid" class="creator" :class="{ selected: uid === entry.uid }"
           :aria-current="uid === entry.uid ? 'true' : undefined" @click="selectCreator(entry.uid)">
-          <span class="creator-icon" aria-hidden="true">{{ (entry.label || entry.uid).slice(0, 1) }}</span>
-          <span class="creator-name"><strong>{{ label(entry) }}</strong><small>{{ statusLabel[entry.status] }}</small></span>
+          <span class="creator-icon" aria-hidden="true">{{ [...label(entry)][0] }}</span>
+          <span class="creator-name"><strong :title="entry.label || entry.name || `UID ${entry.uid}`">{{ label(entry) }}</strong><small>{{ statusLabel[entry.status] }}</small></span>
           <span class="creator-count">{{ entry.count }}</span>
         </button>
       </nav>
@@ -562,7 +562,7 @@ onUnmounted(() => {
         <input id="new-creator-uid" v-model="newCreatorUID" autocapitalize="off" spellcheck="false" maxlength="512"
           placeholder="https://space.bilibili.com/123456" required autofocus :disabled="addingCreator" />
         <label for="new-creator-label">显示名称（可选）</label>
-        <input id="new-creator-label" v-model="newCreatorLabel" maxlength="100" :disabled="addingCreator" />
+        <input id="new-creator-label" v-model="newCreatorLabel" maxlength="100" placeholder="默认使用 B 站昵称" :disabled="addingCreator" />
         <button class="primary" :disabled="addingCreator || !newCreatorUID.trim()">{{ addingCreator ? '正在添加…' : '确认添加' }}</button>
       </form>
       <p v-if="creatorError" class="notice error" role="alert">{{ creatorError }}</p>
@@ -584,7 +584,7 @@ onUnmounted(() => {
         <template v-else>
           <label for="merge-uid">主视频所属 UP 主</label>
           <select id="merge-uid" v-model="targetUID" required>
-            <option v-for="entry in creators" :key="entry.uid" :value="entry.uid">{{ label(entry) }}</option>
+            <option v-for="entry in creators" :key="entry.uid" :value="entry.uid">{{ entry.label || entry.name || `UID ${entry.uid}` }}</option>
           </select>
           <label for="merge-bvid">主视频 BV 号</label>
           <input id="merge-bvid" v-model="targetBVID" required />

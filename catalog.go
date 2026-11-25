@@ -24,6 +24,7 @@ type snapshot struct {
 type creator struct {
 	UID      string     `json:"uid"`
 	Label    string     `json:"label"`
+	Name     string     `json:"name,omitempty"`
 	Status   string     `json:"status"`
 	Count    int        `json:"count"`
 	Fetched  int        `json:"fetched"`
@@ -136,11 +137,46 @@ func (c *catalog) addCreator(db *sql.DB, uid, label string) (creator, error) {
 	return *entry, nil
 }
 
+func (c *catalog) restoreCreatorNames(db *sql.DB) error {
+	rows, err := db.Query("SELECT uid, name FROM creator_names")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid, name string
+		if err := rows.Scan(&uid, &name); err != nil {
+			return err
+		}
+		if entry := c.byUID[uid]; entry != nil {
+			entry.Name = name
+		}
+	}
+	return rows.Err()
+}
+
+func (c *catalog) saveCreatorName(db *sql.DB, uid, name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, err := db.Exec(`INSERT INTO creator_names (uid, name) VALUES (?, ?)
+		ON CONFLICT(uid) DO UPDATE SET name = excluded.name`, uid, name); err != nil {
+		return err
+	}
+	c.byUID[uid].Name = name
+	return nil
+}
+
 func (c *creator) apply(saved snapshot) {
 	c.Status = "ready"
 	c.SyncedAt = &saved.SyncedAt
 	c.videos = saved.Videos
 	c.Count = len(saved.Videos)
+	for _, item := range saved.Videos {
+		if c.Name != "" {
+			break
+		}
+		c.Name = strings.TrimSpace(item.Author)
+	}
 }
 
 func (c *catalog) snapshotPath(uid string) string {

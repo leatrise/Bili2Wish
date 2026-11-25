@@ -10,7 +10,7 @@
 Copy-Item .env.example .env
 ```
 
-可以在界面添加 UP 主，也可以在 `.env` 里用 `BILI_CREATORS` 预设列表，格式为 `UID:显示名称,UID:显示名称`。显示名称可省略。同一 UID 同时存在时，界面使用环境变量中的配置。
+可以在界面添加 UP 主，也可以在 `.env` 里用 `BILI_CREATORS` 预设列表，格式为 `UID:显示名称,UID:显示名称`。省略显示名称时，界面使用 B 站昵称。同一 UID 同时存在时，界面使用环境变量中的配置。
 
 建议在 `.env` 里填写 `BILI_COOKIE`，使用本人已登录的 B 站网页会话。在浏览器登录 B 站后，打开任意 UP 主空间的投稿页，在开发者工具的「网络」里找到发送至 `api.bilibili.com` 的请求，将请求头 `Cookie` 的值填在 `BILI_COOKIE='…'` 中。Cookie 至少需要包含 `SESSDATA`，其值按原样保存。留空时会以匿名方式请求。请把 Cookie 保存在本机的 `.env` 或后端环境变量里。
 
