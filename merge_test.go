@@ -33,6 +33,9 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	a := open(dir)
 	a.catalog.byUID["123"].videos = []video{{BVID: "BVone", Title: "第一条", Description: "视频简介", Cover: "https://example.test/first"}, {BVID: "BVtwo"}, {BVID: "BVthree"}}
 	a.catalog.byUID["456"].videos = []video{{BVID: "BVmain", Cover: "https://example.test/main-cover"}}
+	a.catalog.byUID["123"].videos[0].PublishedAt = 20
+	a.catalog.byUID["123"].videos[1].PublishedAt = 10
+	a.catalog.byUID["456"].videos[0].PublishedAt = 30
 	for _, entry := range a.catalog.creators {
 		if err := a.catalog.save(entry.UID, snapshot{SyncedAt: time.Now(), Videos: entry.videos}); err != nil {
 			t.Fatal(err)
@@ -105,8 +108,14 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		collection.Title != "第一条为主" || collection.Cover != "https://example.test/first" {
 		t.Fatalf("unexpected collection after switching main: %s", body)
 	}
-	if len(collection.Items) != 4 || collection.Items[0].BVID != "BVone" || collection.Items[0].UID != "123" || !collection.Items[0].Available {
-		t.Fatalf("collection page metadata did not start with the available main video: %+v", collection.Items)
+	if len(collection.Items) != 4 {
+		t.Fatalf("unexpected collection size: %d", len(collection.Items))
+	}
+	for i, bv := range []string{"BVtwo", "BVone", "BVmain", "BVthree"} {
+		item := collection.Items[i]
+		if item.BVID != bv || item.IsMain != (bv == "BVone") || !item.Available {
+			t.Fatalf("unexpected chronological collection item: %+v", item)
+		}
 	}
 	if reopened.catalog.videoLinks()[videoKey{"456", "BVmain"}] != collection.Main {
 		t.Fatal("former main did not become a member")

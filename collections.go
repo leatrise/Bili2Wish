@@ -24,6 +24,7 @@ type videoCollection struct {
 
 type collectionVideo struct {
 	video
+	IsMain    bool   `json:"isMain"`
 	UID       string `json:"uid"`
 	Available bool   `json:"available"`
 }
@@ -282,8 +283,17 @@ func (a app) readVideoCollectionLocked(id int64) (videoCollection, error) {
 			}
 		}
 	}
-	members := result.Items[1:]
-	sort.SliceStable(members, func(i, j int) bool { return members[i].PublishedAt > members[j].PublishedAt })
+	result.Items[0].IsMain = true
+	sort.Slice(result.Items, func(i, j int) bool {
+		a, b := result.Items[i], result.Items[j]
+		if a.PublishedAt != b.PublishedAt {
+			return a.PublishedAt != 0 && (b.PublishedAt == 0 || a.PublishedAt < b.PublishedAt)
+		}
+		if a.UID != b.UID {
+			return a.UID < b.UID
+		}
+		return a.BVID < b.BVID
+	})
 	return result, nil
 }
 
@@ -319,7 +329,10 @@ func (a app) removeCollectionVideos(w http.ResponseWriter, r *http.Request) {
 	next := maps.Clone(c.links)
 	ids := maps.Clone(c.collections)
 	delete(ids, group.Main)
-	var main videoKey
+	main := group.Main
+	if removed[main] {
+		main = videoKey{}
+	}
 	for _, item := range group.Items {
 		key := videoKey{item.UID, item.BVID}
 		delete(next, key)
@@ -328,7 +341,9 @@ func (a app) removeCollectionVideos(w http.ResponseWriter, r *http.Request) {
 		}
 		if main == (videoKey{}) {
 			main = key
-			ids[main] = id
+		}
+		if key == main {
+			ids[key] = id
 		} else {
 			next[key] = main
 		}

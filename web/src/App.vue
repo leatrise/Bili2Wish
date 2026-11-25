@@ -693,11 +693,11 @@ onUnmounted(() => {
       </div>
       <p v-if="collectionError" class="notice error" role="alert">{{ collectionError }}</p>
       <ul v-else-if="openedCollection" class="collection-members">
-        <li><a :href="videoDetailURL(openedCollection.main)">{{ openedCollection.main.bvid }}</a> · 主视频</li>
-        <li v-for="member in openedCollection.members" :key="selectionKey(member)">
-          <label v-if="multiSelect" class="muted"><input v-model="mergeSelection" type="checkbox" :value="selectionKey(member)" :aria-label="`选择 ${member.bvid} 以合并`" /> 选择</label>
+        <li v-for="member in openedCollection.items" :key="selectionKey(member)">
+          <label v-if="multiSelect && !member.isMain" class="muted"><input v-model="mergeSelection" type="checkbox" :value="selectionKey(member)" :aria-label="`选择 ${member.bvid} 以合并`" /> 选择</label>
           <a :href="videoDetailURL(member)">{{ member.bvid }}</a>
-          <button class="text-button" :disabled="changingMain" @click="makeMainVideo({ ...member, collectionId: openedCollection.id })">设为主视频</button>
+          <span v-if="member.isMain"> · 主视频</span>
+          <button v-else-if="member.available" class="text-button" :disabled="changingMain" @click="makeMainVideo({ ...member, collectionId: openedCollection.id })">设为主视频</button>
         </li>
       </ul>
       <p v-else class="muted" role="status">正在加载合集…</p>

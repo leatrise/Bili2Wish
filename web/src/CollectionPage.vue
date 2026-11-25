@@ -166,13 +166,13 @@ onUnmounted(() => controller.abort())
             <div class="playlist-video">
               <a class="playlist-video-title" :href="selecting ? undefined : videoDetailURL(item)">{{ item.title }}</a>
               <p class="muted playlist-meta">
-                <span v-if="index === 0" class="main-label">主视频</span>
+                <span v-if="item.isMain" class="main-label">主视频</span>
                 <span>{{ item.author || item.bvid }}</span>
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
               </p>
             </div>
             <div v-if="!selecting" class="playlist-action">
-              <button v-if="index > 0 && item.available" class="text-button" :disabled="updatingMain || removing" @click="makeMain(item)">设为主视频</button>
+              <button v-if="!item.isMain && item.available" class="text-button" :disabled="updatingMain || removing" @click="makeMain(item)">设为主视频</button>
               <button class="text-button" :disabled="updatingMain || removing" @click="removeVideos([item])">移出合集</button>
             </div>
           </li>
