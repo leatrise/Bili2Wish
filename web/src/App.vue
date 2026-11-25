@@ -226,7 +226,7 @@ function writeLocation(replace = false) {
   if (query.value) url.searchParams.set('search', query.value)
   else url.searchParams.delete('search')
   url.searchParams.delete('page')
-  url.searchParams.append('page', String(currentPage))
+  if (currentPage > 1) url.searchParams.append('page', String(currentPage))
   if (url.href === window.location.href) return
   if (replace) history.replaceState(history.state, '', url)
   else history.pushState(null, '', url)
