@@ -541,6 +541,7 @@ onUnmounted(() => {
                 <button class="text-button" @click.stop="openAnalysis(item)">识别游戏</button>
               </div>
             </div>
+            <span class="card-selection-badge" aria-hidden="true"></span>
           </article>
         </div>
         <nav v-if="listing.pages > 1" class="pagination" aria-label="视频分页">
