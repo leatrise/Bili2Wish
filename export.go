@@ -24,24 +24,30 @@ var productVideoCSVColumns = slices.Concat(legacyGameCSVColumns, []string{"itad_
 
 var markedVideoCSVColumns = slices.Concat(productVideoCSVColumns, []string{"collection_watched", "collection_interest"})
 
-var videoCSVColumns = slices.Concat(markedVideoCSVColumns, []string{"note"})
+var notedVideoCSVColumns = slices.Concat(markedVideoCSVColumns, []string{"note"})
+var videoCSVColumns = slices.Concat(notedVideoCSVColumns, []string{"collection_note"})
 
-func (a app) collectionMarksForExport() (map[int64]collectionMarks, error) {
-	rows, err := a.queue.db.Query("SELECT id,watched,interest FROM video_collections")
+type collectionCSVMetadata struct {
+	collectionMarks
+	note string
+}
+
+func (a app) collectionMetadataForExport() (map[int64]collectionCSVMetadata, error) {
+	rows, err := a.queue.db.Query("SELECT id,watched,interest,note FROM video_collections")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	marks := map[int64]collectionMarks{}
+	metadata := map[int64]collectionCSVMetadata{}
 	for rows.Next() {
 		var id int64
-		var mark collectionMarks
-		if err := rows.Scan(&id, &mark.Watched, &mark.Interest); err != nil {
+		var entry collectionCSVMetadata
+		if err := rows.Scan(&id, &entry.Watched, &entry.Interest, &entry.note); err != nil {
 			return nil, err
 		}
-		marks[id] = mark
+		metadata[id] = entry
 	}
-	return marks, rows.Err()
+	return metadata, rows.Err()
 }
 
 func csvCreatorUID(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -79,10 +85,10 @@ func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
 		filename = "bili2wish-videos-" + uid + ".csv"
 	}
 	links, collections, titles := maps.Clone(c.links), maps.Clone(c.collections), maps.Clone(c.collectionTitles)
-	marks, err := a.collectionMarksForExport()
+	metadata, err := a.collectionMetadataForExport()
 	if err != nil {
 		c.mu.RUnlock()
-		writeError(w, 500, "无法读取合集标记")
+		writeError(w, 500, "无法读取合集数据")
 		return
 	}
 	notes, err := a.videoNotesForExport(uid)
@@ -120,9 +126,10 @@ func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
 				status = "merged"
 				main = target
 			}
-			var collectionID, collectionTitle, watched, interest string
+			var collectionID, collectionTitle, watched, interest, collectionNote string
 			if id := collections[main]; id != 0 {
-				watched, interest = strconv.FormatBool(marks[id].Watched), marks[id].Interest
+				entry := metadata[id]
+				watched, interest, collectionNote = strconv.FormatBool(entry.Watched), entry.Interest, csvText(entry.note)
 				collectionID, collectionTitle = strconv.FormatInt(id, 10), csvText(titles[id])
 			}
 			var gameStatus, game, searchTitle, model string
@@ -142,7 +149,7 @@ func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
 				collectionID, collectionTitle,
 				gameStatus, game, searchTitle, model,
 				csvText(keys.ITAD), csvText(keys.Steam), csvText(keys.PlayStation), csvText(keys.Nintendo),
-				ids.ITAD, ids.Steam, ids.PlayStation, ids.Nintendo, watched, interest, csvText(notes[key]),
+				ids.ITAD, ids.Steam, ids.PlayStation, ids.Nintendo, watched, interest, csvText(notes[key]), collectionNote,
 			}); err != nil {
 				log.Printf("write video CSV: %v", err)
 				return

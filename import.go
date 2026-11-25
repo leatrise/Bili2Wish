@@ -220,7 +220,8 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 	if err != nil {
 		return nil, fmt.Errorf("无法读取 CSV 表头: %w", err)
 	}
-	withNotes := slices.Equal(header, videoCSVColumns)
+	withCollectionNotes := slices.Equal(header, videoCSVColumns)
+	withNotes := withCollectionNotes || slices.Equal(header, notedVideoCSVColumns)
 	withMarks := withNotes || slices.Equal(header, markedVideoCSVColumns)
 	withProducts := withMarks || slices.Equal(header, productVideoCSVColumns)
 	withGames := withProducts || slices.Equal(header, legacyGameCSVColumns)
@@ -262,7 +263,7 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 		}
 		source := videoKey{uid, bvid}
 		if withNotes {
-			notes[source] = originalCSVText(cells[len(header)-1])
+			notes[source] = originalCSVText(cells[len(notedVideoCSVColumns)-1])
 		}
 		if withGames {
 			match, err := readCSVGameMatch(groups[uid][bvid].Title, cells[13:])
@@ -300,6 +301,10 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 				return nil, fmt.Errorf("第 %d 条 CSV 记录的集合 ID 无效", row)
 			}
 			update := collectionUpdate{id: id, title: originalCSVText(cells[12])}
+			if withCollectionNotes {
+				update.hasNote = true
+				update.note = originalCSVText(cells[len(videoCSVColumns)-1])
+			}
 			if withMarks && (cells[25] != "" || cells[26] != "") {
 				watched, err := strconv.ParseBool(cells[25])
 				if err != nil || !slices.Contains([]string{"", "like", "dislike", "owned"}, cells[26]) {
@@ -312,7 +317,7 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 				return nil, fmt.Errorf("第 %d 条 CSV 记录的集合标题超过 200 个字符", row)
 			}
 			if existing, ok := collections[target]; ok && existing != update {
-				return nil, fmt.Errorf("第 %d 条 CSV 记录和同一集合的 ID、标题或标记不一致", row)
+				return nil, fmt.Errorf("第 %d 条 CSV 记录和同一集合的 ID、标题、标记或备注不一致", row)
 			}
 			if main, ok := mainByID[id]; ok && main != target {
 				return nil, fmt.Errorf("第 %d 条 CSV 记录的集合 ID 指向了不同主视频", row)

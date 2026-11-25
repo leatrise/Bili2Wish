@@ -108,6 +108,9 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		}
 	}
 	checkNote(a, "/api/creators/456/videos/BVmain", "")
+	request(a, "PUT", collectionURL+"/note", `{"note":"合集第一行\n合集第二行"}`, 200)
+	checkNote(a, collectionURL, "合集第一行\n合集第二行")
+	checkNote(a, memberURL, "=第一行,\n第二行")
 	data := request(a, "GET", "/api/videos/export", "", 200)
 	if err := a.queue.db.Close(); err != nil {
 		t.Fatal(err)
@@ -149,6 +152,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	}
 	request(reopened, "PUT", collectionURL+"/main", `{"uid":"456","bvid":"BVmain"}`, 200)
 	assertMarks(reopened)
+	checkNote(reopened, collectionURL, "合集第一行\n合集第二行")
 	if reopened.catalog.collectionTitles[id] != "第一条为主" {
 		t.Fatal("changing the main video lost the collection title")
 	}
@@ -189,6 +193,9 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	imported := open(t.TempDir())
 	request(imported, "POST", "/api/videos/import", data, 200)
 	assertMarks(imported)
+	checkNote(imported, collectionURL, "合集第一行\n合集第二行")
+	request(imported, "PUT", collectionURL+"/note", `{"note":""}`, 200)
+	checkNote(imported, collectionURL, "")
 	checkNote(imported, memberURL, "=第一行,\n第二行")
 	request(imported, "PUT", memberURL+"/note", `{"note":"本地备注"}`, 200)
 	request(imported, "POST", "/api/videos/import?uid=123&mode=compatible", data, 200)

@@ -20,6 +20,7 @@ type collectionMarks struct {
 
 type videoCollection struct {
 	collectionMarks
+	Note    string            `json:"note"`
 	ID      int64             `json:"id"`
 	Main    videoKey          `json:"main"`
 	Members []videoKey        `json:"members,omitempty"`
@@ -36,6 +37,8 @@ type collectionVideo struct {
 }
 
 type collectionUpdate struct {
+	note     string
+	hasNote  bool
 	marks    collectionMarks
 	hasMarks bool
 	id       int64
@@ -74,6 +77,15 @@ func migrateCollections(db *sql.DB) error {
 	}
 	if !hasMarks {
 		if _, err := tx.Exec("ALTER TABLE video_collections ADD COLUMN watched INTEGER; ALTER TABLE video_collections ADD COLUMN interest TEXT NOT NULL DEFAULT '';"); err != nil {
+			return err
+		}
+	}
+	var hasNote bool
+	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_table_info('video_collections') WHERE name = 'note')").Scan(&hasNote); err != nil {
+		return err
+	}
+	if !hasNote {
+		if _, err := tx.Exec("ALTER TABLE video_collections ADD COLUMN note TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 	}
@@ -207,6 +219,11 @@ func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids ma
 		return err
 	}
 	for main, update := range updates {
+		if update.hasNote {
+			if _, err := tx.Exec("UPDATE video_collections SET note=? WHERE id=?", update.note, ids[main]); err != nil {
+				return err
+			}
+		}
 		if update.hasMarks {
 			if _, err := tx.Exec("UPDATE video_collections SET watched=?,interest=? WHERE id=?", update.marks.Watched, update.marks.Interest, ids[main]); err != nil {
 				return err
@@ -279,7 +296,7 @@ func (a app) readVideoCollection(id int64) (videoCollection, error) {
 func (a app) readVideoCollectionLocked(id int64) (videoCollection, error) {
 	db := a.queue.db
 	result := videoCollection{ID: id}
-	if err := db.QueryRow("SELECT main_uid, main_bvid, title, watched, interest FROM video_collections WHERE id = ?", id).Scan(&result.Main.UID, &result.Main.BVID, &result.Title, &result.Watched, &result.Interest); err != nil {
+	if err := db.QueryRow("SELECT main_uid, main_bvid, title, watched, interest, note FROM video_collections WHERE id = ?", id).Scan(&result.Main.UID, &result.Main.BVID, &result.Title, &result.Watched, &result.Interest, &result.Note); err != nil {
 		return result, err
 	}
 	result.Cover = a.catalog.collectionCoverLocked(result.Main)

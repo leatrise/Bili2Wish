@@ -1,14 +1,19 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
 )
 
+type noteInput struct {
+	Note *string `json:"note"`
+}
+
 func (a app) setVideoNote(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Note *string `json:"note"`
-	}
+	var input noteInput
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil || input.Note == nil {
 		writeError(w, 400, "请提供有效的视频备注")
 		return
@@ -72,4 +77,25 @@ func (a app) videoNotesForExport(uid string) (map[videoKey]string, error) {
 		notes[key] = note
 	}
 	return notes, rows.Err()
+}
+
+func (a app) setCollectionNote(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var input noteInput
+	if err != nil || id <= 0 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input) != nil || input.Note == nil {
+		writeError(w, 400, "请提供有效的合集和备注")
+		return
+	}
+	a.catalog.mu.RLock()
+	defer a.catalog.mu.RUnlock()
+	err = a.queue.db.QueryRowContext(r.Context(), "UPDATE video_collections SET note=? WHERE id=? RETURNING note", *input.Note, id).Scan(input.Note)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, 404, "找不到视频集合")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "无法保存备注")
+		return
+	}
+	writeJSON(w, 200, input)
 }

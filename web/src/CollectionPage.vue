@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import NoteCard from './NoteCard.vue'
 import MarkControls from './MarkControls.vue'
 import { videoDetailURL } from './videoLinks'
 
@@ -136,17 +137,20 @@ onUnmounted(() => controller.abort())
     <p v-if="loading" class="notice" role="status">正在加载合集…</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <div v-if="collection" class="playlist-layout">
-      <aside class="playlist-overview">
-        <a class="playlist-art" :href="videoDetailURL(collection.main)" aria-label="查看主视频详情">
-          <span aria-hidden="true">▶</span>
-          <img v-if="collection.cover" :key="collection.cover" :src="collection.cover" alt="" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
-        </a>
-        <h1>{{ title }}</h1>
-        <MarkControls :record="collection" @saved="Object.assign(collection, $event)" />
-        <button class="text-button" :disabled="updatingMain || removing" @click="openRename">修改名称</button>
-        <p class="muted">{{ collection.items.length }} 个视频</p>
-        <a class="primary home-link watch-button" :href="videoDetailURL(collection.main)">查看主视频</a>
-      </aside>
+      <div class="playlist-sidebar">
+        <aside class="playlist-overview">
+          <a class="playlist-art" :href="videoDetailURL(collection.main)" aria-label="查看主视频详情">
+            <span aria-hidden="true">▶</span>
+            <img v-if="collection.cover" :key="collection.cover" :src="collection.cover" alt="" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
+          </a>
+          <h1>{{ title }}</h1>
+          <MarkControls :record="collection" @saved="Object.assign(collection, $event)" />
+          <button class="text-button" :disabled="updatingMain || removing" @click="openRename">修改名称</button>
+          <p class="muted">{{ collection.items.length }} 个视频</p>
+          <a class="primary home-link watch-button" :href="videoDetailURL(collection.main)">查看主视频</a>
+        </aside>
+        <NoteCard label="合集备注" :note="collection.note" :endpoint="`/api/video-collections/${id}/note`" />
+      </div>
 
       <section aria-label="合集成员">
         <div class="selection-actions">
@@ -201,7 +205,8 @@ onUnmounted(() => controller.abort())
 .home-link { text-decoration: none; }
 .playlist-page { max-width: 1500px; margin: 0 auto; padding: 32px clamp(16px, 5vw, 66px) 48px; }
 .playlist-layout { display: grid; grid-template-columns: minmax(245px, 345px) minmax(0, 1fr); align-items: start; gap: clamp(20px, 4vw, 52px); }
-.playlist-overview { position: sticky; top: 20px; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+.playlist-sidebar { display: grid; gap: 16px; }
+.playlist-overview { padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: #fff; }
 .playlist-overview h1 { margin: 18px 0 8px; font-size: clamp(24px, 3vw, 36px); overflow-wrap: anywhere; }
 .playlist-art, .playlist-thumbnail { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: var(--blue-tint); color: var(--blue); text-decoration: none; }
 .playlist-art img, .playlist-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -221,7 +226,6 @@ onUnmounted(() => controller.abort())
 
 @media (max-width: 780px) {
   .playlist-layout { grid-template-columns: minmax(0, 1fr); }
-  .playlist-overview { position: static; }
   .playlist-art { max-width: 400px; }
 }
 @media (max-width: 520px) {
