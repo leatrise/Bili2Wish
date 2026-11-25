@@ -120,8 +120,14 @@ func (a app) saveVideoGameMatch(key videoKey, title string, match *gameMatch) er
 	return err
 }
 
-func (a app) gameMatchesForExport() (map[videoKey]storedGameMatch, error) {
-	rows, err := a.queue.db.Query("SELECT uid, bvid, title, game, search_title, model, platform_keys FROM video_game_matches")
+func (a app) gameMatchesForExport(uid string) (map[videoKey]storedGameMatch, error) {
+	query := "SELECT uid, bvid, title, game, search_title, model, platform_keys FROM video_game_matches"
+	var args []any
+	if uid != "" {
+		query += " WHERE uid=?"
+		args = append(args, uid)
+	}
+	rows, err := a.queue.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

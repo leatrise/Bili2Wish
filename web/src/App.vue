@@ -481,10 +481,8 @@ onUnmounted(() => {
           </p>
         </div>
         <div v-if="creator" class="heading-actions">
-          <template v-if="pageCSVQuery">
-            <button class="secondary" :disabled="importing || connection !== 'ready'" @click="startPageImport">导入本页</button>
-            <a class="secondary export-link" :href="`/api/videos/export${pageCSVQuery}`" download>导出本页</a>
-          </template>
+          <button v-if="pageCSVQuery" class="secondary" :disabled="importing || connection !== 'ready'" @click="startPageImport">导入本页</button>
+          <a class="secondary export-link" :href="`/api/videos/export?uid=${encodeURIComponent(creator.uid)}`" download>导出本 UP 主</a>
           <button v-if="creator.count || multiSelect" class="secondary selection-toggle" :aria-pressed="multiSelect" @click="toggleMultiSelect">{{ multiSelect ? '退出多选' : '多选' }}</button>
           <button class="primary" :disabled="syncStarting || connection !== 'ready' || Boolean(syncButtonLabel[creator.status])" @click="syncCreator">
             <span aria-hidden="true">↻</span> {{ syncButtonLabel[creator.status] ?? '同步投稿' }}

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestPageVideoCSV(t *testing.T) {
+func TestImportPageVideoCSV(t *testing.T) {
 	c, err := openCatalog(t.TempDir(), "123,456")
 	if err != nil {
 		t.Fatal(err)
@@ -28,11 +28,11 @@ func TestPageVideoCSV(t *testing.T) {
 	handler := a.handler(t.TempDir())
 	const scope = "?video=456%3ABVshared"
 	exported := httptest.NewRecorder()
-	handler.ServeHTTP(exported, httptest.NewRequest(http.MethodGet, "/api/videos/export"+scope, nil))
+	handler.ServeHTTP(exported, httptest.NewRequest(http.MethodGet, "/api/videos/export?uid="+main.UID, nil))
 	data := strings.TrimPrefix(exported.Body.String(), "\uFEFF")
 	rows, err := csv.NewReader(strings.NewReader(data)).ReadAll()
 	if exported.Code != http.StatusOK || err != nil || len(rows) != 2 || rows[1][0] != main.UID || rows[1][1] != main.BVID || rows[1][12] != "Collection" {
-		t.Fatalf("unexpected page export: %d %v %v", exported.Code, rows, err)
+		t.Fatalf("unexpected creator export: %d %v %v", exported.Code, rows, err)
 	}
 
 	rows[1][2], rows[1][12], rows[1][13], rows[1][14] = "Updated", "Renamed", "identified", "Game"

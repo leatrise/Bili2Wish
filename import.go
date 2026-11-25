@@ -9,6 +9,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -16,6 +17,35 @@ import (
 	"time"
 	"unicode/utf8"
 )
+
+func csvPageVideos(w http.ResponseWriter, r *http.Request) ([]videoKey, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "视频数据请求参数无效")
+		return nil, false
+	}
+	values := query["video"]
+	if values == nil {
+		return nil, true
+	}
+	if len(values) > videoPageSize {
+		writeError(w, http.StatusBadRequest, "本页视频数量超过上限")
+		return nil, false
+	}
+	keys := make([]videoKey, 0, len(values))
+	for _, value := range values {
+		uid, bvid, ok := strings.Cut(value, ":")
+		if !ok || uid == "" || bvid == "" {
+			writeError(w, http.StatusBadRequest, "本页视频的 UID 或 BV 号无效")
+			return nil, false
+		}
+		key := videoKey{uid, bvid}
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys, true
+}
 
 func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 	page, ok := csvPageVideos(w, r)
