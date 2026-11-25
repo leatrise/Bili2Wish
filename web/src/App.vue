@@ -211,6 +211,14 @@ function toggleMultiSelect() {
   multiSelect.value = !multiSelect.value
 }
 
+function toggleCardSelection(item) {
+  if (!multiSelect.value) return
+  const key = selectionKey(item)
+  mergeSelection.value = selectedIDs.value.has(key)
+    ? mergeSelection.value.filter((id) => id !== key)
+    : [...mergeSelection.value, key]
+}
+
 function togglePageSelection() {
   const pageIDs = new Set(listing.value.items.map(selectionKey))
   mergeSelection.value = pageSelected.value
@@ -300,13 +308,6 @@ function openCollection(item) {
   mainChangeError.value = ''
   collectionDialog.value.showModal()
   loadCollection(item.collectionId)
-}
-
-function openCollectionCard(event, item) {
-  if (multiSelect.value && item.collectionSize && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
-    event.preventDefault()
-    openCollection(item)
-  }
 }
 
 async function loadCollection(id) {
@@ -516,28 +517,28 @@ onUnmounted(() => {
           <h2>{{ query ? '没有匹配的视频' : creator.syncedAt ? '没有公开视频' : '投稿列表为空' }}</h2>
           <p v-if="!creator.syncedAt && creator.status === 'idle'">同步后，即可选取视频，根据标题识别游戏。</p>
         </div>
-        <div v-else class="grid" :aria-busy="listLoading">
-          <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }">
-            <a class="cover" :href="item.collectionSize ? collectionURL(item) : videoDetailURL(item)" :aria-label="item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `查看 ${item.title}`" @click="openCollectionCard($event, item)">
+        <div v-else class="grid" :class="{ 'grid-selecting': multiSelect }" :aria-busy="listLoading">
+          <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }" @click="toggleCardSelection(item)">
+            <a class="cover" :href="multiSelect ? undefined : item.collectionSize ? collectionURL(item) : videoDetailURL(item)" :aria-label="multiSelect ? undefined : item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `查看 ${item.title}`">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
               <small v-if="item.collectionSize">合集 · {{ item.collectionSize }} 个视频</small>
               <small v-else-if="item.length">{{ item.length }}</small>
             </a>
             <div class="card-body">
-              <a v-if="item.collectionSize" class="video-title collection-title" :href="collectionURL(item)" @click="openCollectionCard($event, item)">{{ item.collectionTitle || item.title }}</a>
-              <a v-else class="video-title" :href="videoDetailURL(item)">{{ item.title }}</a>
+              <a class="video-title" :class="{ 'collection-title': item.collectionSize }" :href="multiSelect ? undefined : item.collectionSize ? collectionURL(item) : videoDetailURL(item)">{{ item.collectionSize ? item.collectionTitle || item.title : item.title }}</a>
               <span class="muted">{{ item.collectionSize ? '主视频 ' : '' }}{{ item.mergedInto && item.collectionSize ? item.mergedInto.bvid : item.bvid }}</span>
+              <button v-if="multiSelect && item.collectionSize" class="text-button collection-members-button" @click.stop="openCollection(item)">查看成员</button>
               <div v-if="item.collectionId && !item.collectionSize" class="muted">
                 <span>{{ item.collectionTitle || `集合 #${item.collectionId}` }}</span>
-                <span v-if="item.mergedInto"> · 已合并到 <a :href="videoDetailURL(item.mergedInto)">{{ item.mergedInto.bvid }}</a></span>
+                <span v-if="item.mergedInto"> · 已合并到 <a :href="multiSelect ? undefined : videoDetailURL(item.mergedInto)">{{ item.mergedInto.bvid }}</a></span>
                 <span v-else> · 主视频</span>
-                <div v-if="item.mergedInto"><button class="text-button" :disabled="changingMain" @click="makeMainVideo(item)">设为主视频</button></div>
+                <div v-if="item.mergedInto"><button class="text-button" :disabled="changingMain" @click.stop="makeMainVideo(item)">设为主视频</button></div>
               </div>
               <div class="card-footer">
-                <label v-if="multiSelect" class="muted"><input v-model="mergeSelection" type="checkbox" :value="selectionKey(item)" :aria-label="`选择 ${item.collectionTitle || item.title} 以合并`" /> 选择</label>
+                <label v-if="multiSelect" class="muted" @click.stop><input v-model="mergeSelection" type="checkbox" :value="selectionKey(item)" :aria-label="`选择 ${item.collectionTitle || item.title}`" /> 选择</label>
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
-                <button class="text-button" @click="openAnalysis(item)">识别游戏</button>
+                <button class="text-button" @click.stop="openAnalysis(item)">识别游戏</button>
               </div>
             </div>
           </article>

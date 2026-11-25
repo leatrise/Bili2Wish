@@ -109,8 +109,10 @@ progress { accent-color: var(--blue); }
 .search input { width: min(100%, 355px); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 237px), 1fr)); gap: 16px; }
 .card { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: white; }
+.grid-selecting .card { cursor: pointer; }
 .card-selected { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 .collection-title { padding: 0; border: 0; background: transparent; text-align: left; color: var(--ink); }
+.collection-members-button { justify-self: start; }
 .collection-members { display: grid; gap: 8px; }
 .collection-members .text-button { margin-inline-start: 10px; }
 .cover { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; background: var(--blue-tint); color: var(--blue); text-decoration: none; }
