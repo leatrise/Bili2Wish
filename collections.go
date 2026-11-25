@@ -243,6 +243,10 @@ func (a app) getVideoCollection(w http.ResponseWriter, r *http.Request) {
 func (a app) readVideoCollection(id int64) (videoCollection, error) {
 	a.catalog.mu.RLock()
 	defer a.catalog.mu.RUnlock()
+	return a.readVideoCollectionLocked(id)
+}
+
+func (a app) readVideoCollectionLocked(id int64) (videoCollection, error) {
 	db := a.queue.db
 	result := videoCollection{ID: id}
 	if err := db.QueryRow("SELECT main_uid, main_bvid, title FROM video_collections WHERE id = ?", id).Scan(&result.Main.UID, &result.Main.BVID, &result.Title); err != nil {
@@ -281,6 +285,60 @@ func (a app) readVideoCollection(id int64) (videoCollection, error) {
 	members := result.Items[1:]
 	sort.SliceStable(members, func(i, j int) bool { return members[i].PublishedAt > members[j].PublishedAt })
 	return result, nil
+}
+
+func (a app) removeCollectionVideos(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var videos []videoKey
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err != nil || id <= 0 || json.NewDecoder(r.Body).Decode(&videos) != nil || len(videos) == 0 {
+		writeError(w, http.StatusBadRequest, "请选择要移出的合集视频")
+		return
+	}
+	c := a.catalog
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	group, err := a.readVideoCollectionLocked(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "找不到视频集合")
+		return
+	}
+	if err != nil {
+		log.Printf("read collection for removal: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法读取合集")
+		return
+	}
+	removed := make(map[videoKey]bool, len(videos))
+	for _, key := range videos {
+		if key != group.Main && c.links[key] != group.Main {
+			writeError(w, http.StatusConflict, "所选视频已不在此合集中，请刷新后重试")
+			return
+		}
+		removed[key] = true
+	}
+	next := maps.Clone(c.links)
+	ids := maps.Clone(c.collections)
+	delete(ids, group.Main)
+	var main videoKey
+	for _, item := range group.Items {
+		key := videoKey{item.UID, item.BVID}
+		delete(next, key)
+		if removed[key] {
+			continue
+		}
+		if main == (videoKey{}) {
+			main = key
+			ids[main] = id
+		} else {
+			next[key] = main
+		}
+	}
+	if err := c.saveLinksLocked(a.queue.db, next, ids, nil); err != nil {
+		log.Printf("remove collection videos: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法移出所选视频")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"empty": main == (videoKey{})})
 }
 
 func (a app) setVideoCollectionTitle(w http.ResponseWriter, r *http.Request) {

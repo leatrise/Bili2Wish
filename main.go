@@ -92,6 +92,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("PUT /api/videos/watched", a.setWatched)
 	mux.HandleFunc("POST /api/videos/merge", a.mergeVideos)
 	mux.HandleFunc("GET /api/video-collections/{id}", a.getVideoCollection)
+	mux.HandleFunc("POST /api/video-collections/{id}/remove", a.removeCollectionVideos)
 	mux.HandleFunc("PUT /api/video-collections/{id}/title", a.setVideoCollectionTitle)
 	mux.HandleFunc("PUT /api/video-collections/{id}/main", a.setVideoCollectionMain)
 	mux.HandleFunc("POST /api/analyze", a.identifyGame)

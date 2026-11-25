@@ -115,6 +115,26 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	if reopened.catalog.collectionTitles[id] != "第一条为主" {
 		t.Fatal("changing the main video lost the collection title")
 	}
+	removeURL := collectionURL + "/remove"
+	request(reopened, "POST", removeURL, `[{"uid":"123","bvid":"BVtwo"},{"uid":"456","bvid":"BVthree"}]`, 409)
+	if len(reopened.catalog.links) != 3 {
+		t.Fatal("invalid selection partially removed members")
+	}
+	request(reopened, "POST", removeURL, `[{"uid":"456","bvid":"BVmain"},{"uid":"123","bvid":"BVtwo"}]`, 200)
+	verify := open(dir)
+	group, err := verify.readVideoCollection(id)
+	if err != nil || group.Title != "第一条为主" || len(group.Items) != 2 || group.Main != (videoKey{"123", "BVone"}) {
+		t.Fatalf("unexpected persisted collection after removal: %+v, %v", group, err)
+	}
+	request(verify, "POST", removeURL, `[{"uid":"123","bvid":"BVthree"}]`, 200)
+	request(verify, "POST", removeURL, `[{"uid":"123","bvid":"BVone"}]`, 200)
+	request(verify, "GET", collectionURL, "", 404)
+	for _, item := range []string{"123/videos/BVone", "123/videos/BVtwo", "123/videos/BVthree", "456/videos/BVmain"} {
+		body := request(verify, "GET", "/api/creators/"+item, "", 200)
+		if strings.Contains(body, "collectionId") || strings.Contains(body, "mergedInto") {
+			t.Fatalf("removed video still grouped: %s", body)
+		}
+	}
 	imported := open(t.TempDir())
 	request(imported, "POST", "/api/videos/import", data, 200)
 	checkLinks(imported)
