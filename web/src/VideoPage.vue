@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import MarkControls from './MarkControls.vue'
 import { bilibiliVideoURL } from './videoLinks'
 
 const props = defineProps({ uid: { type: String, required: true }, bvid: { type: String, required: true } })
@@ -41,35 +42,6 @@ onMounted(async () => {
 })
 onUnmounted(() => controller.abort())
 
-const savingWatched = ref(false)
-const watchError = ref('')
-async function changeInterest(event) {
-  const control = event.target
-  const interest = control.value
-  control.value = video.value.interest
-  savingWatched.value = true
-  watchError.value = ''
-  try {
-    const {uid,bvid} = video.value
-    const response = await fetch('/api/videos/interest', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos:[{uid,bvid}], interest})})
-    const result = await response.json()
-    if (!response.ok) throw new Error(result.error || '保存失败')
-    video.value.interest = result.interest
-  } catch (err) { watchError.value = err.message }
-  finally { savingWatched.value = false }
-}
-async function toggleWatched() {
-  savingWatched.value = true
-  watchError.value = ''
-  try {
-    const {uid, bvid, watched} = video.value
-    const response = await fetch('/api/videos/watched', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos:[{uid,bvid}], watched:!watched})})
-    const result = await response.json()
-    if (!response.ok) throw new Error(result.error || '保存失败')
-    video.value.watched = result.watched
-  } catch (err) { watchError.value = err.message }
-  finally { savingWatched.value = false }
-}
 async function identifyGame() {
   identifying.value = true
   identificationError.value = ''
@@ -117,8 +89,7 @@ async function identifyGame() {
       </div>
       <div class="detail-content">
         <h1>{{ video.title || video.bvid }}</h1>
-        <button class="secondary" :aria-pressed="video.watched" :disabled="savingWatched" @click="toggleWatched">{{ video.watched ? '已观看 · 标记未观看' : '未观看 · 标记已观看' }}</button>
-        <p v-if="watchError" role="alert">{{ watchError }}</p>
+        <MarkControls :record="video" @saved="Object.assign(video, $event)" />
         <dl class="detail-metadata">
           <div><dt>UP 主</dt><dd>{{ video.author || video.uid }}</dd></div>
           <div><dt>BV 号</dt><dd>{{ video.bvid }}</dd></div>
@@ -141,7 +112,6 @@ async function identifyGame() {
           <p v-if="identificationError" class="notice error" role="alert">{{ identificationError }}</p>
           <template v-if="video.gameMatch?.game">
             <p class="game-name">{{ video.gameMatch.game }}</p>
-            <label>游戏兴趣度 <select class="secondary" :value="video.interest" :disabled="savingWatched" @change="changeInterest"><option value="">未标记</option><option value="like">喜欢</option><option value="dislike">不感兴趣</option><option value="owned">已拥有</option></select></label>
             <nav v-if="platformLinks.length" class="platform-links" aria-label="游戏商品详情页">
               <a v-for="platform in platformLinks" :key="platform.name" class="secondary detail-link" :href="platform.url" target="_blank" rel="noopener noreferrer">{{ platform.name }} ↗</a>
             </nav>

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import MarkControls from './MarkControls.vue'
 import { videoDetailURL } from './videoLinks'
 
 const props = defineProps({ id: { type: String, required: true } })
@@ -141,6 +142,7 @@ onUnmounted(() => controller.abort())
           <img v-if="collection.cover" :key="collection.cover" :src="collection.cover" alt="" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
         </a>
         <h1>{{ title }}</h1>
+        <MarkControls :record="collection" @saved="Object.assign(collection, $event)" />
         <button class="text-button" :disabled="updatingMain || removing" @click="openRename">修改名称</button>
         <p class="muted">{{ collection.items.length }} 个视频</p>
         <a class="primary home-link watch-button" :href="videoDetailURL(collection.main)">查看主视频</a>

@@ -81,6 +81,19 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		listing.Items[0].CollectionID != id || listing.Items[0].CollectionTitle != "修改后的合集" {
 		t.Fatalf("merged state is missing from listing: %s", body)
 	}
+	request(a, "PUT", "/api/videos/watched", `{"videos":[{"uid":"123","bvid":"BVtwo"}],"watched":true}`, 200)
+	request(a, "PUT", "/api/videos/interest", `{"collectionId":`+strconv.FormatInt(id, 10)+`,"interest":"owned"}`, 200)
+	assertMarks := func(a app) {
+		t.Helper()
+		for _, path := range []string{collectionURL, "/api/creators/123/videos/BVone", "/api/creators/456/videos/BVmain"} {
+			var marks collectionMarks
+			body := request(a, "GET", path, "", 200)
+			if err := json.Unmarshal([]byte(body), &marks); err != nil || !marks.Watched || marks.Interest != "owned" {
+				t.Fatalf("missing shared marks on %s: %s", path, body)
+			}
+		}
+	}
+	assertMarks(a)
 	data := request(a, "GET", "/api/videos/export", "", 200)
 	if err := a.queue.db.Close(); err != nil {
 		t.Fatal(err)
@@ -121,6 +134,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		t.Fatal("former main did not become a member")
 	}
 	request(reopened, "PUT", collectionURL+"/main", `{"uid":"456","bvid":"BVmain"}`, 200)
+	assertMarks(reopened)
 	if reopened.catalog.collectionTitles[id] != "第一条为主" {
 		t.Fatal("changing the main video lost the collection title")
 	}
@@ -146,6 +160,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 	}
 	imported := open(t.TempDir())
 	request(imported, "POST", "/api/videos/import", data, 200)
+	assertMarks(imported)
 	checkLinks(imported)
 	var importedCollection videoCollection
 	body = request(imported, "GET", collectionURL, "", 200)

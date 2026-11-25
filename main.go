@@ -245,14 +245,9 @@ func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
 	c.mu.RLock()
 	item, found := c.findVideoLocked(key)
 	row := c.videoRowLocked(key, item)
-	c.mu.RUnlock()
+	defer c.mu.RUnlock()
 	if !found {
 		writeError(w, http.StatusNotFound, "找不到该视频的本地投稿记录")
-		return
-	}
-	var watched bool
-	if err := a.queue.db.QueryRow("SELECT EXISTS(SELECT 1 FROM watched_videos WHERE uid=? AND bvid=?)", key.UID, key.BVID).Scan(&watched); err != nil {
-		writeError(w, 500, "无法读取观看状态")
 		return
 	}
 	match, err := a.videoGameMatch(key, item.Title)
@@ -261,8 +256,18 @@ func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "无法读取视频的游戏识别结果")
 		return
 	}
+	var watched bool
 	var interest string
-	if match != nil && match.Game != nil {
+	if row.CollectionID != 0 {
+		err = a.queue.db.QueryRow("SELECT watched, interest FROM video_collections WHERE id=?", row.CollectionID).Scan(&watched, &interest)
+	} else {
+		err = a.queue.db.QueryRow("SELECT EXISTS(SELECT 1 FROM watched_videos WHERE uid=? AND bvid=?)", key.UID, key.BVID).Scan(&watched)
+	}
+	if err != nil {
+		writeError(w, 500, "无法读取标记状态")
+		return
+	}
+	if row.CollectionID == 0 && match != nil && match.Game != nil {
 		if err := a.queue.db.QueryRow("SELECT COALESCE((SELECT interest FROM game_interests WHERE game=?),'')", *match.Game).Scan(&interest); err != nil {
 			writeError(w, 500, "无法读取游戏兴趣度")
 			return
@@ -277,33 +282,72 @@ func (a app) getVideo(w http.ResponseWriter, r *http.Request) {
 	}{videoRow: row, Interest: interest, Watched: watched, GameMatch: match, AIConfigured: a.ai.endpoint != ""})
 }
 
+func (c *catalog) markTargetsLocked(videos []videoKey, collectionID int64) (map[int64]bool, []videoKey, bool) {
+	groups := map[int64]bool{}
+	if collectionID != 0 {
+		for _, id := range c.collections {
+			if id == collectionID {
+				groups[id] = true
+				break
+			}
+		}
+		if !groups[collectionID] {
+			return nil, nil, false
+		}
+	}
+	var singles []videoKey
+	for _, key := range videos {
+		if !c.hasVideoLocked(key) {
+			return nil, nil, false
+		}
+		main := key
+		if target, ok := c.links[key]; ok {
+			main = target
+		}
+		if id := c.collections[main]; id != 0 {
+			groups[id] = true
+		} else {
+			singles = append(singles, key)
+		}
+	}
+	return groups, singles, true
+}
+
 func (a app) setWatched(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Videos  []videoKey
-		Watched *bool
+		CollectionID int64
+		Videos       []videoKey
+		Watched      *bool
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&input); err != nil || input.Watched == nil || len(input.Videos) == 0 {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&input); err != nil || input.Watched == nil || (len(input.Videos) == 0 && input.CollectionID == 0) {
 		writeError(w, 400, "请选择视频和观看状态")
 		return
 	}
 	c := a.catalog
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	groups, singles, ok := a.catalog.markTargetsLocked(input.Videos, input.CollectionID)
+	if !ok {
+		writeError(w, 404, "找不到所选视频或合集")
+		return
+	}
 	tx, err := a.queue.db.Begin()
 	if err != nil {
 		writeError(w, 500, "无法保存观看状态")
 		return
 	}
 	defer tx.Rollback()
+	for id := range groups {
+		if _, err := tx.Exec("UPDATE video_collections SET watched=? WHERE id=?", *input.Watched, id); err != nil {
+			writeError(w, 500, "无法保存合集标记")
+			return
+		}
+	}
 	query := "DELETE FROM watched_videos WHERE uid=? AND bvid=?"
 	if *input.Watched {
 		query = "INSERT OR IGNORE INTO watched_videos(uid,bvid) VALUES(?,?)"
 	}
-	for _, key := range input.Videos {
-		if !c.hasVideoLocked(key) {
-			writeError(w, 404, "找不到视频 "+key.BVID)
-			return
-		}
+	for _, key := range singles {
 		if _, err := tx.Exec(query, key.UID, key.BVID); err != nil {
 			writeError(w, 500, "无法保存观看状态")
 			return
@@ -318,10 +362,11 @@ func (a app) setWatched(w http.ResponseWriter, r *http.Request) {
 
 func (a app) setGameInterest(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Videos   []videoKey
-		Interest *string
+		CollectionID int64
+		Videos       []videoKey
+		Interest     *string
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&input); err != nil || input.Interest == nil || len(input.Videos) == 0 {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&input); err != nil || input.Interest == nil || (len(input.Videos) == 0 && input.CollectionID == 0) {
 		writeError(w, 400, "请选择视频和兴趣度")
 		return
 	}
@@ -333,14 +378,25 @@ func (a app) setGameInterest(w http.ResponseWriter, r *http.Request) {
 	}
 	a.catalog.mu.RLock()
 	defer a.catalog.mu.RUnlock()
+	groups, singles, ok := a.catalog.markTargetsLocked(input.Videos, input.CollectionID)
+	if !ok {
+		writeError(w, 404, "找不到所选视频或合集")
+		return
+	}
 	tx, err := a.queue.db.Begin()
 	if err != nil {
 		writeError(w, 500, "无法保存游戏兴趣度")
 		return
 	}
 	defer tx.Rollback()
+	for id := range groups {
+		if _, err := tx.Exec("UPDATE video_collections SET interest=? WHERE id=?", *input.Interest, id); err != nil {
+			writeError(w, 500, "无法保存合集标记")
+			return
+		}
+	}
 	games := map[string]bool{}
-	for _, key := range input.Videos {
+	for _, key := range singles {
 		v, found := a.catalog.findVideoLocked(key)
 		if !found {
 			writeError(w, 404, "找不到视频 "+key.BVID)

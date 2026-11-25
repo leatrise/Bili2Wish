@@ -20,7 +20,27 @@ var legacyGameCSVColumns = slices.Concat(collectionVideoCSVColumns, []string{
 	"itad_query", "steam_term", "playstation_query", "nintendo_query",
 })
 
-var videoCSVColumns = slices.Concat(legacyGameCSVColumns, []string{"itad_slug", "steam_appid", "playstation_product_id", "nintendo_slug"})
+var productVideoCSVColumns = slices.Concat(legacyGameCSVColumns, []string{"itad_slug", "steam_appid", "playstation_product_id", "nintendo_slug"})
+
+var videoCSVColumns = slices.Concat(productVideoCSVColumns, []string{"collection_watched", "collection_interest"})
+
+func (a app) collectionMarksForExport() (map[int64]collectionMarks, error) {
+	rows, err := a.queue.db.Query("SELECT id,watched,interest FROM video_collections")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	marks := map[int64]collectionMarks{}
+	for rows.Next() {
+		var id int64
+		var mark collectionMarks
+		if err := rows.Scan(&id, &mark.Watched, &mark.Interest); err != nil {
+			return nil, err
+		}
+		marks[id] = mark
+	}
+	return marks, rows.Err()
+}
 
 func csvCreatorUID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
@@ -57,6 +77,12 @@ func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
 		filename = "bili2wish-videos-" + uid + ".csv"
 	}
 	links, collections, titles := maps.Clone(c.links), maps.Clone(c.collections), maps.Clone(c.collectionTitles)
+	marks, err := a.collectionMarksForExport()
+	if err != nil {
+		c.mu.RUnlock()
+		writeError(w, 500, "无法读取合集标记")
+		return
+	}
 	matches, err := a.gameMatchesForExport(uid)
 	c.mu.RUnlock()
 	if err != nil {
@@ -86,8 +112,9 @@ func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
 				status = "merged"
 				main = target
 			}
-			var collectionID, collectionTitle string
+			var collectionID, collectionTitle, watched, interest string
 			if id := collections[main]; id != 0 {
+				watched, interest = strconv.FormatBool(marks[id].Watched), marks[id].Interest
 				collectionID, collectionTitle = strconv.FormatInt(id, 10), csvText(titles[id])
 			}
 			var gameStatus, game, searchTitle, model string
@@ -107,7 +134,7 @@ func (a app) exportVideos(w http.ResponseWriter, r *http.Request) {
 				collectionID, collectionTitle,
 				gameStatus, game, searchTitle, model,
 				csvText(keys.ITAD), csvText(keys.Steam), csvText(keys.PlayStation), csvText(keys.Nintendo),
-				ids.ITAD, ids.Steam, ids.PlayStation, ids.Nintendo,
+				ids.ITAD, ids.Steam, ids.PlayStation, ids.Nintendo, watched, interest,
 			}); err != nil {
 				log.Printf("write video CSV: %v", err)
 				return

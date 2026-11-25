@@ -13,7 +13,13 @@ import (
 	"unicode/utf8"
 )
 
+type collectionMarks struct {
+	Watched  bool   `json:"watched"`
+	Interest string `json:"interest"`
+}
+
 type videoCollection struct {
+	collectionMarks
 	ID      int64             `json:"id"`
 	Main    videoKey          `json:"main"`
 	Members []videoKey        `json:"members,omitempty"`
@@ -30,8 +36,10 @@ type collectionVideo struct {
 }
 
 type collectionUpdate struct {
-	id    int64
-	title string
+	marks    collectionMarks
+	hasMarks bool
+	id       int64
+	title    string
 }
 
 func migrateCollections(db *sql.DB) error {
@@ -60,6 +68,15 @@ func migrateCollections(db *sql.DB) error {
 			return err
 		}
 	}
+	var hasMarks bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('video_collections') WHERE name='watched')").Scan(&hasMarks); err != nil {
+		return err
+	}
+	if !hasMarks {
+		if _, err := tx.Exec("ALTER TABLE video_collections ADD COLUMN watched INTEGER; ALTER TABLE video_collections ADD COLUMN interest TEXT NOT NULL DEFAULT '';"); err != nil {
+			return err
+		}
+	}
 	var legacy bool
 	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'video_merges')").Scan(&legacy); err != nil {
 		return err
@@ -76,6 +93,10 @@ func migrateCollections(db *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+const initializeCollectionMarks = `UPDATE video_collections AS c SET
+ watched=EXISTS(SELECT 1 FROM watched_videos w WHERE w.uid=c.main_uid AND w.bvid=c.main_bvid),
+ interest=COALESCE((SELECT i.interest FROM video_game_matches m JOIN game_interests i ON i.game=m.game WHERE m.uid=c.main_uid AND m.bvid=c.main_bvid),'') WHERE watched IS NULL`
 
 func (c *catalog) loadLinks(db *sql.DB) error {
 	if err := migrateCollections(db); err != nil {
@@ -182,7 +203,15 @@ func (c *catalog) saveLinksLocked(db *sql.DB, next map[videoKey]videoKey, ids ma
 			}
 		}
 	}
+	if _, err := tx.Exec(initializeCollectionMarks); err != nil {
+		return err
+	}
 	for main, update := range updates {
+		if update.hasMarks {
+			if _, err := tx.Exec("UPDATE video_collections SET watched=?,interest=? WHERE id=?", update.marks.Watched, update.marks.Interest, ids[main]); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec("UPDATE video_collections SET title = ? WHERE id = ?", update.title, ids[main]); err != nil {
 			return err
 		}
@@ -250,7 +279,7 @@ func (a app) readVideoCollection(id int64) (videoCollection, error) {
 func (a app) readVideoCollectionLocked(id int64) (videoCollection, error) {
 	db := a.queue.db
 	result := videoCollection{ID: id}
-	if err := db.QueryRow("SELECT main_uid, main_bvid, title FROM video_collections WHERE id = ?", id).Scan(&result.Main.UID, &result.Main.BVID, &result.Title); err != nil {
+	if err := db.QueryRow("SELECT main_uid, main_bvid, title, watched, interest FROM video_collections WHERE id = ?", id).Scan(&result.Main.UID, &result.Main.BVID, &result.Title, &result.Watched, &result.Interest); err != nil {
 		return result, err
 	}
 	result.Cover = a.catalog.collectionCoverLocked(result.Main)

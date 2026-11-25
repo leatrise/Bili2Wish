@@ -52,7 +52,7 @@ async function markSelected(value) {
     if (value === 'watched' || value === 'unwatched') {
     const watched = value === 'watched'
     await request('/videos/watched', {method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ videos, watched })})
-    watchMessage.value = `已将 ${videos.length} 个视频标记为${watched ? '已观看' : '未观看'}`
+    watchMessage.value = `所选视频及所属合集已标记为${watched ? '已观看' : '未观看'}`
     } else {
       await request('/videos/interest', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos, interest:value === 'clear' ? '' : value})})
       watchMessage.value = '已更新所选游戏的兴趣度'

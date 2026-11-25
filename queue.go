@@ -55,6 +55,10 @@ func openSyncQueue(c *catalog, bili bilibiliClient) (*syncQueue, error) {
 		return nil, fmt.Errorf("读取视频合并关系: %w", err)
 	}
 
+	if _, err := db.Exec(initializeCollectionMarks); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	c.mu.Lock()
 	q.dispatchLocked()
 	c.mu.Unlock()

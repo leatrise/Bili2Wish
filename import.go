@@ -213,7 +213,9 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 	if err != nil {
 		return nil, fmt.Errorf("无法读取 CSV 表头: %w", err)
 	}
-	withGames := slices.Equal(header, videoCSVColumns) || slices.Equal(header, legacyGameCSVColumns)
+	withMarks := slices.Equal(header, videoCSVColumns)
+	withProducts := withMarks || slices.Equal(header, productVideoCSVColumns)
+	withGames := withProducts || slices.Equal(header, legacyGameCSVColumns)
 	withCollections := withGames || slices.Equal(header, collectionVideoCSVColumns)
 	withStatus := withCollections || slices.Equal(header, linkVideoCSVColumns)
 	if !withStatus && !slices.Equal(header, baseVideoCSVColumns) {
@@ -227,7 +229,7 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 	for row := 2; ; row++ {
 		cells, err := reader.Read()
 		if err == io.EOF {
-			return &videoCSVImport{hasProductIDs: slices.Equal(header, videoCSVColumns), hasStatus: withStatus && readGroups,
+			return &videoCSVImport{hasProductIDs: withProducts, hasStatus: withStatus && readGroups,
 				videos: groups, links: links, collections: collections, matches: matches}, nil
 		}
 		if err != nil {
@@ -286,11 +288,19 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 				return nil, fmt.Errorf("第 %d 条 CSV 记录的集合 ID 无效", row)
 			}
 			update := collectionUpdate{id: id, title: originalCSVText(cells[12])}
+			if withMarks && (cells[25] != "" || cells[26] != "") {
+				watched, err := strconv.ParseBool(cells[25])
+				if err != nil || !slices.Contains([]string{"", "like", "dislike", "owned"}, cells[26]) {
+					return nil, fmt.Errorf("第 %d 条 CSV 记录的合集标记无效", row)
+				}
+				update.hasMarks = true
+				update.marks = collectionMarks{Watched: watched, Interest: cells[26]}
+			}
 			if utf8.RuneCountInString(update.title) > 200 {
 				return nil, fmt.Errorf("第 %d 条 CSV 记录的集合标题超过 200 个字符", row)
 			}
 			if existing, ok := collections[target]; ok && existing != update {
-				return nil, fmt.Errorf("第 %d 条 CSV 记录和同一集合的 ID 或标题不一致", row)
+				return nil, fmt.Errorf("第 %d 条 CSV 记录和同一集合的 ID、标题或标记不一致", row)
 			}
 			if main, ok := mainByID[id]; ok && main != target {
 				return nil, fmt.Errorf("第 %d 条 CSV 记录的集合 ID 指向了不同主视频", row)
@@ -307,7 +317,7 @@ func readCSVGameMatch(title string, cells []string) (*storedGameMatch, error) {
 		PlayStation: originalCSVText(cells[6]), Nintendo: originalCSVText(cells[7]),
 	}
 	var ids platformIDs
-	if len(cells) == 12 {
+	if len(cells) >= 12 {
 		ids = platformIDs{ITAD: cells[8], Steam: cells[9], PlayStation: cells[10], Nintendo: cells[11]}
 		if err := ids.validate(); err != nil {
 			return nil, err
