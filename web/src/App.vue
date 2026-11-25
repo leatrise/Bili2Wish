@@ -13,6 +13,8 @@ const queueError = ref('')
 const importInput = ref(null)
 const creatorImportInput = ref(null)
 const creatorImportUID = ref('')
+const importDialog = ref(null)
+const pendingImport = ref(null)
 const importing = ref(false)
 const importError = ref('')
 const importMessage = ref('')
@@ -182,16 +184,25 @@ function startCreatorImport() {
   creatorImportInput.value.click()
 }
 
-async function importVideos(event, targetCreatorUID = '') {
+function chooseImportFile(event, targetCreatorUID = '') {
   const file = event.target.files[0]
   event.target.value = ''
   if (!file || importing.value) return
+  pendingImport.value = { file, targetCreatorUID }
+  importDialog.value.showModal()
+}
+
+async function importVideos(mode) {
+  if (!pendingImport.value || importing.value) return
+  const { file, targetCreatorUID } = pendingImport.value
+  importDialog.value.close()
   importing.value = true
   importError.value = ''
   importMessage.value = ''
   try {
-    const scope = targetCreatorUID ? `?uid=${encodeURIComponent(targetCreatorUID)}` : ''
-    const result = await request(`/videos/import${scope}`, {
+    const params = new URLSearchParams({ mode })
+    if (targetCreatorUID) params.set('uid', targetCreatorUID)
+    const result = await request(`/videos/import?${params}`, {
       method: 'POST',
       headers: { 'Content-Type': 'text/csv' },
       body: file,
@@ -436,8 +447,8 @@ onUnmounted(() => {
       <button class="secondary" :disabled="importing || connection !== 'ready'" @click="importInput.click()">
         {{ importing ? '正在导入…' : '导入视频数据' }}
       </button>
-      <input ref="importInput" type="file" accept=".csv,text/csv" hidden @change="importVideos" />
-      <input ref="creatorImportInput" type="file" accept=".csv,text/csv" hidden @change="creatorImportUID && importVideos($event, creatorImportUID)" />
+      <input ref="importInput" type="file" accept=".csv,text/csv" hidden @change="chooseImportFile" />
+      <input ref="creatorImportInput" type="file" accept=".csv,text/csv" hidden @change="creatorImportUID && chooseImportFile($event, creatorImportUID)" />
       <a class="secondary export-link" href="/api/videos/export" download>导出视频数据</a>
       <span class="service-status" :class="{ enabled: aiConfigured }">
         AI {{ aiConfigured ? '已配置' : '未配置' }}
@@ -572,6 +583,24 @@ onUnmounted(() => {
       </template>
     </main>
   </div>
+
+  <dialog ref="importDialog" aria-labelledby="import-title" @close="pendingImport = null">
+    <div class="dialog-body">
+      <div class="dialog-heading">
+        <h2 id="import-title">选择导入方式</h2>
+        <form method="dialog"><button class="secondary" autofocus>取消</button></form>
+      </div>
+      <div v-if="pendingImport" class="dialog-form">
+        <p class="muted">{{ pendingImport.file.name }} · {{ pendingImport.targetCreatorUID ? `UID ${pendingImport.targetCreatorUID}` : '按 CSV 中的 UP 主导入' }}</p>
+        <p><strong>覆盖</strong>按 CSV 更新视频的编组，表中标为未编组的视频会退出原编组。</p>
+        <p><strong>兼容</strong>保留已有编组，给未编组的视频补充 CSV 中的编组。</p>
+        <div class="heading-actions">
+          <button class="secondary" @click="importVideos('compatible')">兼容导入</button>
+          <button class="primary" @click="importVideos('overwrite')">覆盖导入</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <dialog ref="creatorDialog" aria-labelledby="add-creator-title" @cancel="addingCreator && $event.preventDefault()">
     <div class="dialog-body">

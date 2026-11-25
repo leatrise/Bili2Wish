@@ -9,6 +9,81 @@ import (
 	"testing"
 )
 
+func TestImportCSVCollectionModes(t *testing.T) {
+	c, err := openCatalog(t.TempDir(), "123,456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := openSyncQueue(c, bilibiliClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.db.Close()
+	handler := (app{catalog: c, queue: q}).handler(t.TempDir())
+	row := func(uid, bvid, status, target, id, title string) []string {
+		targetUID := ""
+		if target != "" {
+			targetUID = "123"
+		}
+		return []string{uid, bvid, bvid, "", "", "", "", "0", status, targetUID, target, id, title}
+	}
+	post := func(query string, header []string, rows ...[]string) *httptest.ResponseRecorder {
+		t.Helper()
+		var body strings.Builder
+		if err := csv.NewWriter(&body).WriteAll(append([][]string{header}, rows...)); err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/videos/import"+query, strings.NewReader(body.String())))
+		return response
+	}
+	postOK := func(query string, header []string, rows ...[]string) {
+		t.Helper()
+		if response := post(query, header, rows...); response.Code != http.StatusOK {
+			t.Fatalf("import %s: %d %s", query, response.Code, response.Body.String())
+		}
+	}
+
+	oldMain := videoKey{"123", "BVold"}
+	newMain := videoKey{"123", "BVnew"}
+	member := videoKey{"123", "BVmember"}
+	addition := videoKey{"123", "BVadded"}
+	other := videoKey{"456", "BVother"}
+	postOK("?mode=compatible", collectionVideoCSVColumns,
+		row("123", "BVold", "", "", "10", "Existing"),
+		row("123", "BVmember", "merged", "BVold", "10", "Existing"),
+		row("456", "BVother", "merged", "BVold", "10", "Existing"))
+	const compatible = "?uid=123&mode=compatible"
+	const overwrite = "?uid=123&mode=overwrite"
+	changed := [][]string{
+		row("123", "BVold", "", "", "10", "Renamed"),
+		row("123", "BVnew", "", "", "20", "New group"),
+		row("123", "BVmember", "merged", "BVnew", "20", "New group"),
+		row("123", "BVadded", "merged", "BVnew", "20", "New group"),
+	}
+	postOK(compatible, collectionVideoCSVColumns, changed...)
+	if c.links[member] != oldMain || c.links[addition] != newMain || c.collectionTitles[10] != "Existing" {
+		t.Fatalf("compatible mode changed existing grouping or failed to add a new member: %v %v", c.links, c.collectionTitles)
+	}
+	postOK(overwrite, collectionVideoCSVColumns, changed...)
+	if c.links[member] != newMain || c.links[other] != oldMain || c.collectionTitles[10] != "Renamed" {
+		t.Fatalf("overwrite did not apply grouping within the imported rows: %v %v", c.links, c.collectionTitles)
+	}
+	moveMain := row("123", "BVold", "merged", "BVnew", "20", "New group")
+	if response := post(overwrite, collectionVideoCSVColumns, moveMain); response.Code != http.StatusBadRequest || c.links[other] != oldMain {
+		t.Fatalf("overwrite should protect unlisted members: %d %s", response.Code, response.Body.String())
+	}
+	standalone := row("123", "BVmember", "", "", "", "")
+	postOK(overwrite, baseVideoCSVColumns, standalone[:len(baseVideoCSVColumns)])
+	if c.links[member] != newMain {
+		t.Fatal("old CSV without grouping columns cleared the video's membership")
+	}
+	postOK(overwrite, collectionVideoCSVColumns, standalone)
+	if c.links[member] != (videoKey{}) || c.links[addition] != newMain {
+		t.Fatalf("overwrite did not unlink just the explicitly ungrouped video: %v", c.links)
+	}
+}
+
 func TestImportCreatorVideosCSV(t *testing.T) {
 	c, err := openCatalog(t.TempDir(), "123,456")
 	if err != nil {

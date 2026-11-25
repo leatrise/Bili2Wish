@@ -22,7 +22,13 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := readVideoCSV(http.MaxBytesReader(w, r.Body, 64<<20), creatorUID)
+	query := r.URL.Query()
+	mode := query.Get("mode")
+	if query.Has("mode") && (len(query["mode"]) != 1 || (mode != "overwrite" && mode != "compatible")) {
+		writeError(w, http.StatusBadRequest, "请选择覆盖或兼容导入")
+		return
+	}
+	data, err := readVideoCSV(http.MaxBytesReader(w, r.Body, 64<<20), creatorUID, creatorUID == "" || mode != "")
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
@@ -32,7 +38,7 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	groups, links := data.videos, data.links
+	groups := data.videos
 	c := a.catalog
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -51,41 +57,10 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var next map[videoKey]videoKey
-	var ids map[videoKey]int64
-	if len(links) != 0 || len(data.collections) != 0 {
-		next = make(map[videoKey]videoKey, len(c.links)+len(links))
-		maps.Copy(next, c.links)
-		for main := range data.collections {
-			if _, included := groups[main.UID][main.BVID]; !included && !c.hasVideoLocked(main) {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("找不到主视频 %s，请一起导入主视频", main.BVID))
-				return
-			}
-			delete(next, main)
-		}
-		for source, target := range links {
-			if _, included := groups[target.UID][target.BVID]; !included && !c.hasVideoLocked(target) {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("找不到主视频 %s，请一起导入主视频", target.BVID))
-				return
-			}
-			next[source] = target
-		}
-		if err := flattenLinks(next); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		ids = c.collectionIDsLocked(next)
-		for main := range data.collections {
-			if _, merged := next[main]; merged {
-				writeError(w, http.StatusBadRequest, "集合主视频不能同时作为其他集合的成员")
-				return
-			}
-			id := ids[main]
-			if prior := c.links[main]; id == 0 && next[prior] == main {
-				id = c.collections[prior]
-			}
-			ids[main] = id
-		}
+	next, ids, err := c.planImportedCollectionsLocked(data, mode)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	imported := 0
 	for _, entry := range c.creators {
@@ -139,13 +114,96 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 
 type videoCSVImport struct {
 	hasProductIDs bool
+	hasStatus     bool
 	videos        map[string]map[string]video
 	links         map[videoKey]videoKey
 	collections   map[videoKey]collectionUpdate
 	matches       map[videoKey]storedGameMatch
 }
 
-func readVideoCSV(body io.Reader, creatorUID string) (*videoCSVImport, error) {
+func (c *catalog) planImportedCollectionsLocked(data *videoCSVImport, mode string) (map[videoKey]videoKey, map[videoKey]int64, error) {
+	links, updates := data.links, data.collections
+	if !data.hasStatus || (mode != "overwrite" && len(links) == 0 && len(updates) == 0) || len(data.videos) == 0 {
+		return nil, nil, nil
+	}
+	included := func(key videoKey) bool {
+		_, ok := data.videos[key.UID][key.BVID]
+		return ok
+	}
+	next := maps.Clone(c.links)
+	if mode == "overwrite" {
+		for source := range next {
+			if included(source) {
+				delete(next, source)
+			}
+		}
+	}
+	if mode == "compatible" {
+		for source, target := range links {
+			if c.links[source] != (videoKey{}) || c.collections[source] != 0 || c.links[target] != (videoKey{}) {
+				delete(links, source)
+			}
+		}
+	}
+	importTargets := map[videoKey]bool{}
+	for _, target := range links {
+		importTargets[target] = true
+	}
+	for main := range updates {
+		if mode == "compatible" && (c.links[main] != (videoKey{}) || c.collections[main] != 0 || (!included(main) && !importTargets[main])) ||
+			mode == "overwrite" && !included(main) && c.collections[main] != 0 {
+			delete(updates, main)
+			continue
+		}
+		if !included(main) && !c.hasVideoLocked(main) {
+			return nil, nil, fmt.Errorf("找不到主视频 %s，请一起导入主视频", main.BVID)
+		}
+		if mode == "" || included(main) {
+			delete(next, main)
+		}
+	}
+	for source, target := range links {
+		if !included(target) && !c.hasVideoLocked(target) {
+			return nil, nil, fmt.Errorf("找不到主视频 %s，请一起导入主视频", target.BVID)
+		}
+		next[source] = target
+	}
+	if err := flattenLinks(next); err != nil {
+		return nil, nil, err
+	}
+	if mode == "overwrite" {
+		for source, previous := range c.links {
+			if !included(source) && next[source] != previous {
+				return nil, nil, fmt.Errorf("覆盖会改动 CSV 导入范围外的视频 %s，请将其一并导入", source.BVID)
+			}
+		}
+	}
+	ids := c.collectionIDsLocked(next)
+	if mode == "overwrite" {
+		hasMembers := map[videoKey]bool{}
+		for _, main := range next {
+			hasMembers[main] = true
+		}
+		for main := range ids {
+			if _, grouped := updates[main]; included(main) && !grouped && !hasMembers[main] {
+				delete(ids, main)
+			}
+		}
+	}
+	for main := range updates {
+		if _, merged := next[main]; merged {
+			return nil, nil, errors.New("集合主视频不能同时作为其他集合的成员")
+		}
+		id := ids[main]
+		if prior := c.links[main]; id == 0 && next[prior] == main {
+			id = c.collections[prior]
+		}
+		ids[main] = id
+	}
+	return next, ids, nil
+}
+
+func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSVImport, error) {
 	input := bufio.NewReader(body)
 	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
 		_, _ = input.Discard(3)
@@ -169,7 +227,8 @@ func readVideoCSV(body io.Reader, creatorUID string) (*videoCSVImport, error) {
 	for row := 2; ; row++ {
 		cells, err := reader.Read()
 		if err == io.EOF {
-			return &videoCSVImport{hasProductIDs: slices.Equal(header, videoCSVColumns), videos: groups, links: links, collections: collections, matches: matches}, nil
+			return &videoCSVImport{hasProductIDs: slices.Equal(header, videoCSVColumns), hasStatus: withStatus && readGroups,
+				videos: groups, links: links, collections: collections, matches: matches}, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("无法读取第 %d 条 CSV 记录: %w", row, err)
@@ -202,7 +261,7 @@ func readVideoCSV(body io.Reader, creatorUID string) (*videoCSVImport, error) {
 				matches[source] = *match
 			}
 		}
-		if withStatus && creatorUID == "" {
+		if withStatus && readGroups {
 			target := videoKey{strings.TrimSpace(cells[9]), strings.TrimSpace(originalCSVText(cells[10]))}
 			switch cells[8] {
 			case "merged":
