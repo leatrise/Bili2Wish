@@ -1,12 +1,62 @@
 package main
 
 import (
+	"encoding/csv"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestPageVideoCSV(t *testing.T) {
+	c, err := openCatalog(t.TempDir(), "123,456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := videoKey{"456", "BVshared"}
+	member := videoKey{"123", "BVshared"}
+	c.byUID["123"].videos = []video{{BVID: member.BVID, Title: "Member"}, {BVID: "BVother", Title: "Other"}}
+	c.byUID["456"].videos = []video{{BVID: main.BVID, Title: "Main"}}
+	q, err := openSyncQueue(c, bilibiliClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.db.Close()
+	c.links[member], c.collections[main], c.collectionTitles[1] = main, 1, "Collection"
+	a := app{catalog: c, queue: q}
+	handler := a.handler(t.TempDir())
+	const scope = "?video=456%3ABVshared"
+	exported := httptest.NewRecorder()
+	handler.ServeHTTP(exported, httptest.NewRequest(http.MethodGet, "/api/videos/export"+scope, nil))
+	data := strings.TrimPrefix(exported.Body.String(), "\uFEFF")
+	rows, err := csv.NewReader(strings.NewReader(data)).ReadAll()
+	if exported.Code != http.StatusOK || err != nil || len(rows) != 2 || rows[1][0] != main.UID || rows[1][1] != main.BVID || rows[1][12] != "Collection" {
+		t.Fatalf("unexpected page export: %d %v %v", exported.Code, rows, err)
+	}
+
+	rows[1][2], rows[1][12], rows[1][13], rows[1][14] = "Updated", "Renamed", "identified", "Game"
+	outside := append([]string(nil), rows[1]...)
+	outside[0] = member.UID
+	unknown := append([]string(nil), rows[1]...)
+	unknown[0] = "789"
+	var edited strings.Builder
+	if err := csv.NewWriter(&edited).WriteAll(append(rows, outside, unknown)); err != nil {
+		t.Fatal(err)
+	}
+	imported := httptest.NewRecorder()
+	handler.ServeHTTP(imported, httptest.NewRequest(http.MethodPost, "/api/videos/import"+scope, strings.NewReader(edited.String())))
+	if imported.Code != http.StatusOK || imported.Body.String() != "{\"imported\":1}\n" {
+		t.Fatalf("unexpected page import: %d %s", imported.Code, imported.Body.String())
+	}
+	match, err := a.videoGameMatch(main, "Updated")
+	if err != nil || match == nil || match.Game == nil || *match.Game != "Game" || c.byUID[main.UID].videos[0].Title != "Updated" {
+		t.Fatalf("page video or game match was not updated: %+v (%v)", match, err)
+	}
+	if c.byUID[member.UID].videos[0].Title != "Member" || c.links[member] != main || c.collectionTitles[1] != "Collection" {
+		t.Fatal("page import changed an off-page video or its collection")
+	}
+}
 
 func TestImportVideosCSV(t *testing.T) {
 	dir := t.TempDir()
@@ -40,7 +90,7 @@ func TestImportVideosCSV(t *testing.T) {
 		t.Fatal(err)
 	}
 	exported := httptest.NewRecorder()
-	source.exportVideos(exported, nil)
+	source.exportVideos(exported, httptest.NewRequest(http.MethodGet, "/api/videos/export", nil))
 	targetQueue, err := openSyncQueue(c, bilibiliClient{})
 	if err != nil {
 		t.Fatal(err)

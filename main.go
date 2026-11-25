@@ -329,12 +329,13 @@ func (a app) listVideoIDs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ids)
 }
 
+const videoPageSize = 18
+
 func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 	videos, ok := a.filteredVideos(w, r)
 	if !ok {
 		return
 	}
-	const pageSize = 18
 	page := 1
 	if value := r.URL.Query().Get("page"); value != "" {
 		var err error
@@ -344,10 +345,10 @@ func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	pages := max(1, (len(videos)+pageSize-1)/pageSize)
+	pages := max(1, (len(videos)+videoPageSize-1)/videoPageSize)
 	page = min(page, pages)
-	start := (page - 1) * pageSize
-	items := videos[start:min(start+pageSize, len(videos))]
+	start := (page - 1) * videoPageSize
+	items := videos[start:min(start+videoPageSize, len(videos))]
 	writeJSON(w, http.StatusOK, struct {
 		Items []videoRow `json:"items"`
 		Page  int        `json:"page"`

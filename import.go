@@ -18,7 +18,11 @@ import (
 )
 
 func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
-	data, err := readVideoCSV(http.MaxBytesReader(w, r.Body, 64<<20))
+	page, ok := csvPageVideos(w, r)
+	if !ok {
+		return
+	}
+	data, err := readVideoCSV(http.MaxBytesReader(w, r.Body, 64<<20), page)
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
@@ -32,6 +36,12 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 	c := a.catalog
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for _, key := range page {
+		if !c.hasVideoLocked(key) {
+			writeError(w, http.StatusConflict, "本页视频已变更，请刷新列表后重试")
+			return
+		}
+	}
 	for uid := range groups {
 		entry := c.byUID[uid]
 		if entry == nil {
@@ -137,7 +147,7 @@ type videoCSVImport struct {
 	matches       map[videoKey]storedGameMatch
 }
 
-func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
+func readVideoCSV(body io.Reader, page []videoKey) (*videoCSVImport, error) {
 	input := bufio.NewReader(body)
 	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
 		_, _ = input.Discard(3)
@@ -167,6 +177,10 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 			return nil, fmt.Errorf("无法读取第 %d 条 CSV 记录: %w", row, err)
 		}
 		uid, bvid := strings.TrimSpace(cells[0]), strings.TrimSpace(originalCSVText(cells[1]))
+		source := videoKey{uid, bvid}
+		if page != nil && !slices.Contains(page, source) {
+			continue
+		}
 		created, err := strconv.ParseInt(cells[7], 10, 64)
 		if uid == "" || bvid == "" || err != nil || slices.ContainsFunc(cells, func(value string) bool { return !utf8.ValidString(value) }) {
 			return nil, fmt.Errorf("第 %d 条 CSV 记录的 UID、BV 号、时间戳或文本编码无效", row)
@@ -179,7 +193,6 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 			Cover: originalCSVText(cells[4]), Author: originalCSVText(cells[5]),
 			Duration: originalCSVText(cells[6]), PublishedAt: created,
 		}
-		source := videoKey{uid, bvid}
 		if withGames {
 			match, err := readCSVGameMatch(groups[uid][bvid].Title, cells[13:])
 			if err != nil {
@@ -191,7 +204,7 @@ func readVideoCSV(body io.Reader) (*videoCSVImport, error) {
 				matches[source] = *match
 			}
 		}
-		if withStatus {
+		if withStatus && page == nil {
 			target := videoKey{strings.TrimSpace(cells[9]), strings.TrimSpace(originalCSVText(cells[10]))}
 			switch cells[8] {
 			case "merged":
