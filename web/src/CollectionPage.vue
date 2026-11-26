@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import DetailNavigation from './DetailNavigation.vue'
 import NoteCard from './NoteCard.vue'
 import MarkControls from './MarkControls.vue'
-import { videoDetailURL } from './videoLinks'
+import { listingContext, listingURL, videoDetailURL } from './videoLinks'
 
 const props = defineProps({ id: { type: String, required: true } })
 const collection = ref(null)
+const memberURL = (item) => listingURL(videoDetailURL(item), listingContext(collection.value.main.uid))
 const loading = ref(true)
 const error = ref('')
 const updatingMain = ref(false)
@@ -85,7 +87,7 @@ async function removeVideos(items) {
       body: JSON.stringify(items.map(({ uid, bvid }) => ({ uid, bvid }))),
     })
     if (result.empty) {
-      window.location.replace('/?uid=' + encodeURIComponent(group.main.uid))
+      window.location.replace(listingURL('/', listingContext(group.main.uid)))
       return
     }
     selected.value = []
@@ -130,7 +132,7 @@ onUnmounted(() => controller.abort())
 <template>
   <header class="topbar">
     <a class="wordmark home-link" href="/"><span class="mark" aria-hidden="true">▶</span>Bili2Wish</a>
-    <a class="secondary home-link" href="/">返回视频库</a>
+    <DetailNavigation :uid="collection?.main.uid" :collection-id="collection ? id : undefined" />
   </header>
 
   <main class="playlist-page">
@@ -139,7 +141,7 @@ onUnmounted(() => controller.abort())
     <div v-if="collection" class="playlist-layout">
       <div class="playlist-sidebar">
         <aside class="playlist-overview">
-          <a class="playlist-art" :href="videoDetailURL(collection.main)" aria-label="查看主视频详情">
+          <a class="playlist-art" :href="memberURL(collection.main)" aria-label="查看主视频详情">
             <span aria-hidden="true">▶</span>
             <img v-if="collection.cover" :key="collection.cover" :src="collection.cover" alt="" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
           </a>
@@ -147,7 +149,7 @@ onUnmounted(() => controller.abort())
           <MarkControls :record="collection" @saved="Object.assign(collection, $event)" />
           <button class="text-button" :disabled="updatingMain || removing" @click="openRename">修改名称</button>
           <p class="muted">{{ collection.items.length }} 个视频</p>
-          <a class="primary home-link watch-button" :href="videoDetailURL(collection.main)">查看主视频</a>
+          <a class="primary home-link watch-button" :href="memberURL(collection.main)">查看主视频</a>
         </aside>
         <NoteCard label="合集备注" :note="collection.note" :endpoint="`/api/video-collections/${id}/note`" />
       </div>
@@ -164,13 +166,13 @@ onUnmounted(() => controller.abort())
           <li v-for="(item, index) in collection.items" :key="`${item.uid}:${item.bvid}`" class="playlist-row" @click="toggleItem(item)">
             <input v-if="selecting" v-model="selected" type="checkbox" :value="item" :disabled="removing" :aria-label="`选择 ${item.title}`" @click.stop />
             <span v-else class="playlist-position" aria-hidden="true">{{ index + 1 }}</span>
-            <a class="playlist-thumbnail" :href="selecting ? undefined : videoDetailURL(item)" :aria-label="`查看 ${item.title}`">
+            <a class="playlist-thumbnail" :href="selecting ? undefined : memberURL(item)" :aria-label="`查看 ${item.title}`">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
               <span v-if="item.length" class="playlist-duration">{{ item.length }}</span>
             </a>
             <div class="playlist-video">
-              <a class="playlist-video-title" :href="selecting ? undefined : videoDetailURL(item)">{{ item.title }}</a>
+              <a class="playlist-video-title" :href="selecting ? undefined : memberURL(item)">{{ item.title }}</a>
               <p class="muted playlist-meta">
                 <span v-if="item.isMain" class="main-label">主视频</span>
                 <span>{{ item.author || item.bvid }}</span>

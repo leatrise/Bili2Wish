@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { videoDetailURL } from './videoLinks'
+import { libraryItemURL, listingURL, videoDetailURL } from './videoLinks'
 
 const creators = ref([])
 const uid = ref('')
@@ -29,6 +29,7 @@ const creatorError = ref('')
 const addingCreator = ref(false)
 const search = ref('')
 const query = ref('')
+const listedQuery = ref('')
 const listing = ref({ items: [], page: 1, pages: 1, count: 0 })
 const creator = computed(() => creators.value.find((entry) => entry.uid === uid.value))
 const statusLabel = { idle: '待同步', queued: '排队中', running: '同步中', paused: '同步已暂停', ready: '已同步', error: '同步失败' }
@@ -94,7 +95,9 @@ let queueRevision = 0
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 const label = (entry) => entry.label || entry.name || '昵称暂不可用'
-const collectionURL = (item) => `/collections/${item.collectionId}`
+const listedDetailURL = (item) => listingURL(libraryItemURL(item), {
+  uid: uid.value, search: listedQuery.value, page: listing.value.page,
+})
 const selectionKey = (item) => `${item.uid || uid.value}:${item.bvid}`
 const decodeSelection = (key) => ({ uid: key.slice(0, key.indexOf(':')), bvid: key.slice(key.indexOf(':') + 1) })
 
@@ -395,6 +398,7 @@ async function loadVideos(page) {
     })
     if (listRequest === controller) {
       listing.value = data
+      listedQuery.value = params.get('q')
       if (data.page !== currentPage) {
         currentPage = data.page
         writeLocation(true)
@@ -587,14 +591,14 @@ onUnmounted(() => {
         </div>
         <div v-else class="grid" :class="{ 'grid-selecting': multiSelect }" :aria-busy="listLoading">
           <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }" @click="toggleCardSelection(item)">
-            <a class="cover" :href="multiSelect ? undefined : item.collectionSize ? collectionURL(item) : videoDetailURL(item)" :aria-label="multiSelect ? undefined : item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `查看 ${item.title}`">
+            <a class="cover" :href="multiSelect ? undefined : listedDetailURL(item)" :aria-label="multiSelect ? undefined : item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `查看 ${item.title}`">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
               <small v-if="item.collectionSize">合集 · {{ item.collectionSize }} 个视频</small>
               <small v-else-if="item.length">{{ item.length }}</small>
             </a>
             <div class="card-body">
-              <a class="video-title" :class="{ 'collection-title': item.collectionSize }" :href="multiSelect ? undefined : item.collectionSize ? collectionURL(item) : videoDetailURL(item)">{{ item.collectionSize ? item.collectionTitle || item.title : item.title }}</a>
+              <a class="video-title" :class="{ 'collection-title': item.collectionSize }" :href="multiSelect ? undefined : listedDetailURL(item)">{{ item.collectionSize ? item.collectionTitle || item.title : item.title }}</a>
               <span class="muted">{{ item.collectionSize ? '主视频 ' : '' }}{{ item.mergedInto && item.collectionSize ? item.mergedInto.bvid : item.bvid }}</span>
               <button v-if="multiSelect && item.collectionSize" class="text-button collection-members-button" @click.stop="openCollection(item)">查看成员</button>
               <div v-if="item.collectionId && !item.collectionSize" class="muted">
@@ -696,7 +700,7 @@ onUnmounted(() => {
       <ul v-else-if="openedCollection" class="collection-members">
         <li v-for="member in openedCollection.items" :key="selectionKey(member)">
           <label v-if="multiSelect && !member.isMain" class="muted"><input v-model="mergeSelection" type="checkbox" :value="selectionKey(member)" :aria-label="`选择 ${member.bvid} 以合并`" /> 选择</label>
-          <a :href="videoDetailURL(member)">{{ member.bvid }}</a>
+          <a :href="listingURL(videoDetailURL(member), { uid, search: listedQuery, page: listing.page })">{{ member.bvid }}</a>
           <span v-if="member.isMain"> · 主视频</span>
           <button v-else-if="member.available" class="text-button" :disabled="changingMain" @click="makeMainVideo({ ...member, collectionId: openedCollection.id })">设为主视频</button>
         </li>

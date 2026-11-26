@@ -87,6 +87,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/creators/{uid}/videos/{bvid}", a.getVideo)
 	mux.HandleFunc("PUT /api/creators/{uid}/videos/{bvid}/note", a.setVideoNote)
 	mux.HandleFunc("GET /api/creators/{uid}/video-ids", a.listVideoIDs)
+	mux.HandleFunc("GET /api/creators/{uid}/video-neighbors", a.videoNeighbors)
 	mux.HandleFunc("GET /api/videos/export", a.exportVideos)
 	mux.HandleFunc("POST /api/videos/import", a.importVideos)
 	mux.HandleFunc("PUT /api/videos/interest", a.setGameInterest)
@@ -186,10 +187,10 @@ func (a app) setQueuePaused(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
-func (a app) filteredVideos(w http.ResponseWriter, r *http.Request) ([]videoRow, bool) {
+func (a app) filteredVideos(w http.ResponseWriter, r *http.Request, grouped bool) ([]videoRow, bool) {
 	uid := r.PathValue("uid")
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	grouped := query != "" || r.URL.Query().Get("grouped") == "1"
+	grouped = grouped || query != "" || r.URL.Query().Get("grouped") == "1"
 	c := a.catalog
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -455,7 +456,7 @@ func videoMatches(item video, query string) bool {
 }
 
 func (a app) listVideoIDs(w http.ResponseWriter, r *http.Request) {
-	videos, ok := a.filteredVideos(w, r)
+	videos, ok := a.filteredVideos(w, r, false)
 	if !ok {
 		return
 	}
@@ -476,8 +477,56 @@ func (a app) listVideoIDs(w http.ResponseWriter, r *http.Request) {
 
 const videoPageSize = 18
 
+func (a app) videoNeighbors(w http.ResponseWriter, r *http.Request) {
+	params := r.URL.Query()
+	bvid := params.Get("bvid")
+	collectionID := params.Get("collectionId")
+	videos, ok := a.filteredVideos(w, r, true)
+	if !ok {
+		return
+	}
+
+	type neighbor struct {
+		UID          string `json:"uid"`
+		BVID         string `json:"bvid"`
+		CollectionID int64  `json:"collectionId,omitempty"`
+		Title        string `json:"title"`
+		Page         int    `json:"page"`
+	}
+	at := func(index int) *neighbor {
+		if index < 0 || index >= len(videos) {
+			return nil
+		}
+		item := videos[index]
+		title := item.Title
+		if item.CollectionTitle != "" {
+			title = item.CollectionTitle
+		}
+		return &neighbor{item.UID, item.BVID, item.CollectionID, title, index/videoPageSize + 1}
+	}
+	var result struct {
+		Previous *neighbor `json:"previous"`
+		Next     *neighbor `json:"next"`
+		Page     int       `json:"page,omitempty"`
+	}
+	for index, item := range videos {
+		if collectionID != "" {
+			if item.CollectionID == 0 || strconv.FormatInt(item.CollectionID, 10) != collectionID {
+				continue
+			}
+		} else if item.CollectionID != 0 || item.BVID != bvid {
+			continue
+		}
+		result.Previous = at(index - 1)
+		result.Next = at(index + 1)
+		result.Page = index/videoPageSize + 1
+		break
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
-	videos, ok := a.filteredVideos(w, r)
+	videos, ok := a.filteredVideos(w, r, false)
 	if !ok {
 		return
 	}

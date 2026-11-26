@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import DetailNavigation from './DetailNavigation.vue'
 import NoteCard from './NoteCard.vue'
 import MarkControls from './MarkControls.vue'
-import { bilibiliVideoURL } from './videoLinks'
+import { bilibiliVideoURL, collectionURL, listingContext, listingURL } from './videoLinks'
 
 const props = defineProps({ uid: { type: String, required: true }, bvid: { type: String, required: true } })
 const video = ref(null)
+const groupURL = computed(() => listingURL(collectionURL(video.value), listingContext(props.uid)))
 const error = ref('')
 const identifying = ref(false)
 const identificationError = ref('')
@@ -71,10 +73,9 @@ async function identifyGame() {
 <template>
   <header class="topbar">
     <a class="wordmark detail-link" href="/"><span class="mark" aria-hidden="true">▶</span>Bili2Wish</a>
-    <nav class="topbar-controls" aria-label="视频导航">
-      <a v-if="video?.collectionId" class="secondary detail-link" :href="`/collections/${video.collectionId}`">查看合集</a>
-      <a class="secondary detail-link" href="/">返回视频库</a>
-    </nav>
+    <DetailNavigation :uid="uid" :bvid="video?.bvid" :collection-id="video?.collectionId">
+      <a v-if="video?.collectionId" class="secondary detail-link" :href="groupURL">查看合集</a>
+    </DetailNavigation>
   </header>
 
   <main class="video-detail">
@@ -96,7 +97,7 @@ async function identifyGame() {
           <div><dt>BV 号</dt><dd>{{ video.bvid }}</dd></div>
           <div v-if="published"><dt>发布时间</dt><dd>{{ published }}</dd></div>
           <div v-if="video.length"><dt>时长</dt><dd>{{ video.length }}</dd></div>
-          <div v-if="video.collectionId"><dt>所属合集</dt><dd><a :href="`/collections/${video.collectionId}`">{{ video.collectionTitle || `合集 #${video.collectionId}` }}</a></dd></div>
+          <div v-if="video.collectionId"><dt>所属合集</dt><dd><a :href="groupURL">{{ video.collectionTitle || `合集 #${video.collectionId}` }}</a></dd></div>
         </dl>
         <section class="description" aria-labelledby="video-description">
           <h2 id="video-description">简介</h2>

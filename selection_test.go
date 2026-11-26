@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -76,5 +77,57 @@ func TestSearchShowsCollectionOnceWithMainVideo(t *testing.T) {
 	request("videos?grouped=1", &browse)
 	if browse.Count != 2 || len(browse.Items) != 2 || browse.Items[0].CollectionSize != 3 || browse.Items[0].BVID != mainKey.BVID {
 		t.Fatalf("default grouped browse did not show the collection: %+v", browse)
+	}
+}
+
+func TestVideoNeighborsFollowGroupedSearchAcrossPages(t *testing.T) {
+	source := &creator{UID: "123", videos: []video{{BVID: "BVhidden", Title: "Unrelated"}}}
+	for i := 1; i < videoPageSize; i++ {
+		source.videos = append(source.videos, video{BVID: fmt.Sprintf("BVmatch%02d", i), Title: "Episode"})
+	}
+	source.videos = append(source.videos,
+		video{BVID: "BVmember1", Title: "Episode one"},
+		video{BVID: "BVmember2", Title: "Episode two"},
+		video{BVID: "BVlast", Title: "Episode standalone"},
+	)
+	main := &creator{UID: "456", videos: []video{{BVID: "BVmain", Title: "Main footage"}}}
+	mainKey := videoKey{"456", "BVmain"}
+	c := &catalog{
+		byUID: map[string]*creator{"123": source, "456": main}, creators: []*creator{source, main},
+		links:       map[videoKey]videoKey{{"123", "BVmember1"}: mainKey, {"123", "BVmember2"}: mainKey},
+		collections: map[videoKey]int64{mainKey: 9},
+	}
+	handler := (app{catalog: c}).handler(t.TempDir())
+	type neighbor struct {
+		UID          string
+		BVID         string
+		CollectionID int64
+		Page         int
+	}
+	for _, tc := range []struct {
+		params         string
+		page           int
+		previous, next *neighbor
+	}{
+		{"bvid=BVhidden", 1, nil, &neighbor{UID: "123", BVID: "BVmatch01", Page: 1}},
+		{"bvid=BVhidden&q=episode", 0, nil, nil},
+		{"collectionId=9&q=episode", 1, &neighbor{UID: "123", BVID: "BVmatch17", Page: 1}, &neighbor{UID: "123", BVID: "BVlast", Page: 2}},
+		{"bvid=BVlast&q=episode", 2, &neighbor{UID: "456", BVID: "BVmain", CollectionID: 9, Page: 1}, nil},
+		{"bvid=BVlast", 2, &neighbor{UID: "456", BVID: "BVmain", CollectionID: 9, Page: 2}, nil},
+	} {
+		t.Run(tc.params, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/creators/123/video-neighbors?"+tc.params, nil))
+			var result struct {
+				Previous, Next *neighbor
+				Page           int
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &result); w.Code != http.StatusOK || err != nil {
+				t.Fatalf("unexpected response: %d %s (%v)", w.Code, w.Body.String(), err)
+			}
+			if result.Page != tc.page || !reflect.DeepEqual(result.Previous, tc.previous) || !reflect.DeepEqual(result.Next, tc.next) {
+				t.Fatalf("incorrect navigation: %s", w.Body.String())
+			}
+		})
 	}
 }
