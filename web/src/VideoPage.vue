@@ -11,6 +11,18 @@ const groupURL = computed(() => listingURL(collectionURL(video.value), listingCo
 const error = ref('')
 const identifying = ref(false)
 const identificationError = ref('')
+const showStoreSearch = ref(false)
+const storeSearchLinks = computed(() => {
+  const match = video.value?.gameMatch
+  if (!match?.game) return []
+  const term = encodeURIComponent(match.searchTitle?.trim() || match.game)
+  return [
+    { name: 'Steam', url: `https://store.steampowered.com/search/?term=${term}` },
+    { name: 'PlayStation Store（港区）', url: `https://store.playstation.com/zh-hant-hk/search/${term}` },
+    { name: 'Nintendo（美区）', url: `https://www.nintendo.com/us/search/?cat=gme&q=${term}` },
+    { name: 'IsThereAnyDeal', url: `https://isthereanydeal.com/search/?q=${term}` },
+  ]
+})
 const controller = new AbortController()
 const published = computed(() => {
   if (!video.value?.created) return ''
@@ -118,6 +130,10 @@ async function identifyGame() {
               <a v-for="platform in platformLinks" :key="platform.name" class="secondary detail-link" :href="platform.url" target="_blank" rel="noopener noreferrer">{{ platform.name }} ↗</a>
             </nav>
             <p v-else class="muted">暂无商品链接</p>
+            <button class="secondary store-search" :aria-expanded="showStoreSearch" aria-controls="store-search-links" @click="showStoreSearch = !showStoreSearch">查询商店</button>
+            <nav v-if="showStoreSearch" id="store-search-links" class="platform-links" aria-label="按游戏名称搜索商店">
+              <a v-for="store in storeSearchLinks" :key="store.name" class="secondary detail-link" :href="store.url" target="_blank" rel="noopener noreferrer">{{ store.name }} ↗</a>
+            </nav>
           </template>
           <p v-else-if="video.gameMatch" class="muted">无法仅凭标题判断游戏。</p>
           <p v-else-if="!video.aiConfigured" class="muted">配置 AI 服务后可识别游戏。</p>
@@ -149,6 +165,7 @@ async function identifyGame() {
 .game-heading h2 { font-size: 18px; }
 .game-name { font-weight: 650; overflow-wrap: anywhere; }
 .platform-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.store-search { margin-top: 10px; }
 @media (max-width: 760px) {
   .detail-layout { grid-template-columns: minmax(0, 1fr); }
 }
