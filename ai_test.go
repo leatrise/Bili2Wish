@@ -16,7 +16,7 @@ func TestIdentifyGameFromSyncedTitle(t *testing.T) {
 		status     int
 		game       string
 	}{
-		{"recognized", "【塞尔达传说 王国之泪】入门攻略", `{"game":"塞尔达传说：王国之泪","searchTitle":"The Legend of Zelda: Tears of the Kingdom"}`, http.StatusOK, `"塞尔达传说：王国之泪"`},
+		{"recognized", "【塞尔达传说 王国之泪】入门攻略", `{"game":"塞尔达传说：王国之泪","searchTitle":"The Legend of Zelda: Tears of the Kingdom","productIds":{"steam":"418700"}}`, http.StatusOK, `"塞尔达传说：王国之泪"`},
 		{"unclear", "今天终于通关了", `{"game":null}`, http.StatusOK, "null"},
 		{"invalid response", "今天终于通关了", `{"summary":"内容摘要"}`, http.StatusBadGateway, ""},
 	} {
