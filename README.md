@@ -50,6 +50,7 @@ npm run dev
 - 配置 Cookie 后，后端每次同步前通过 B 站接口验证登录态。会话过期时更新 `BILI_COOKIE` 并重启服务。登录后仍可能遇到 B 站请求限制。
 - 视频卡片和详情页都可按已同步的标题识别游戏。结果写入 SQLite，详情页根据已保存的商品标识直达 IsThereAnyDeal、Steam、PlayStation Store（港区）和 Nintendo（美区）商品详情页。识别不明确时显示「无法仅凭标题判断」。
 - CSV 商品列为 `itad_slug`、`steam_appid`、`playstation_product_id`、`nintendo_slug`。填写各平台详情页的 slug 或 ID，未知留空。旧表仍可导入，旧搜索词列仅用于保留历史数据。
+- 视频详情页点「查询商店」后，模型选择搜索词，后端查询 Steam 商品目录，并检索 IsThereAnyDeal、港区 PlayStation 和美区 Nintendo 的商品页面。模型从实际候选中匹配游戏本体，命中的平台商品 ID 会保存到 SQLite，也可随 CSV 导出。未命中的平台保留原有记录。
 - AI 密钥只在后端使用。页面显示 AI 配置状态和识别结果。
 - 顶栏的「导出视频数据」会把所有已完成同步的投稿下载为 UTF-8 CSV，每行包含所属 UP 主 UID。`created` 为 Unix 时间戳（秒）。在表格软件中导入时，将 `uid` 列设为文本可保留完整数字。
 - 「导入视频数据」接受本系统导出的 CSV。请先在目标部署配置表内的 UP 主 UID，并等对应同步任务结束。导入按 UID 和 BV 号更新或新增视频，其余视频继续保留。

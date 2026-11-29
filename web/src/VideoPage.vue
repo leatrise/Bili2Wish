@@ -11,18 +11,23 @@ const groupURL = computed(() => listingURL(collectionURL(video.value), listingCo
 const error = ref('')
 const identifying = ref(false)
 const identificationError = ref('')
-const showStoreSearch = ref(false)
-const storeSearchLinks = computed(() => {
-  const match = video.value?.gameMatch
-  if (!match?.game) return []
-  const term = encodeURIComponent(match.searchTitle?.trim() || match.game)
-  return [
-    { name: 'Steam', url: `https://store.steampowered.com/search/?term=${term}` },
-    { name: 'PlayStation Store（港区）', url: `https://store.playstation.com/zh-hant-hk/search/${term}` },
-    { name: 'Nintendo（美区）', url: `https://www.nintendo.com/us/search/?cat=gme&q=${term}` },
-    { name: 'IsThereAnyDeal', url: `https://isthereanydeal.com/search/?q=${term}` },
-  ]
-})
+const searching = ref(false)
+const searchStatus = ref('')
+async function searchStores() {
+  searching.value = true
+  searchStatus.value = ''
+  try {
+    const response = await fetch(`/api/creators/${props.uid}/videos/${props.bvid}/stores`, { method: 'POST', signal: controller.signal })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error || '查询商店失败')
+    video.value.gameMatch = data.match
+    searchStatus.value = data.status
+  } catch (err) {
+    if (!controller.signal.aborted) searchStatus.value = err.message
+  } finally {
+    searching.value = false
+  }
+}
 const controller = new AbortController()
 const published = computed(() => {
   if (!video.value?.created) return ''
@@ -58,6 +63,7 @@ onMounted(async () => {
 onUnmounted(() => controller.abort())
 
 async function identifyGame() {
+  searchStatus.value = ''
   identifying.value = true
   identificationError.value = ''
   try {
@@ -119,7 +125,7 @@ async function identifyGame() {
         <section class="game-section" aria-labelledby="video-game">
           <div class="game-heading">
             <h2 id="video-game">相关游戏</h2>
-            <button v-if="video.aiConfigured" class="secondary" :disabled="identifying" @click="identifyGame">
+            <button v-if="video.aiConfigured" class="secondary" :disabled="identifying || searching" @click="identifyGame">
               {{ identifying ? '正在识别…' : video.gameMatch ? '重新识别' : '识别游戏' }}
             </button>
           </div>
@@ -130,10 +136,8 @@ async function identifyGame() {
               <a v-for="platform in platformLinks" :key="platform.name" class="secondary detail-link" :href="platform.url" target="_blank" rel="noopener noreferrer">{{ platform.name }} ↗</a>
             </nav>
             <p v-else class="muted">暂无商品链接</p>
-            <button class="secondary store-search" :aria-expanded="showStoreSearch" aria-controls="store-search-links" @click="showStoreSearch = !showStoreSearch">查询商店</button>
-            <nav v-if="showStoreSearch" id="store-search-links" class="platform-links" aria-label="按游戏名称搜索商店">
-              <a v-for="store in storeSearchLinks" :key="store.name" class="secondary detail-link" :href="store.url" target="_blank" rel="noopener noreferrer">{{ store.name }} ↗</a>
-            </nav>
+            <button v-if="video.aiConfigured" class="secondary store-search" :disabled="searching || identifying" @click="searchStores">{{ searching ? 'AI 正在查询商店…' : '查询商店' }}</button>
+            <p v-if="searchStatus" class="muted" role="status">{{ searchStatus }}</p>
           </template>
           <p v-else-if="video.gameMatch" class="muted">无法仅凭标题判断游戏。</p>
           <p v-else-if="!video.aiConfigured" class="muted">配置 AI 服务后可识别游戏。</p>

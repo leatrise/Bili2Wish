@@ -98,6 +98,7 @@ func (a app) handler(webDir string) http.Handler {
 	mux.HandleFunc("POST /api/video-collections/{id}/remove", a.removeCollectionVideos)
 	mux.HandleFunc("PUT /api/video-collections/{id}/title", a.setVideoCollectionTitle)
 	mux.HandleFunc("PUT /api/video-collections/{id}/main", a.setVideoCollectionMain)
+	mux.HandleFunc("POST /api/creators/{uid}/videos/{bvid}/stores", a.searchStores)
 	mux.HandleFunc("POST /api/analyze", a.identifyGame)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "接口不存在")
