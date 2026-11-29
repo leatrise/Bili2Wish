@@ -307,7 +307,7 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 			}
 			if withMarks && (cells[25] != "" || cells[26] != "") {
 				watched, err := strconv.ParseBool(cells[25])
-				if err != nil || !slices.Contains([]string{"", "like", "dislike", "owned"}, cells[26]) {
+				if err != nil || !validInterest(cells[26]) {
 					return nil, fmt.Errorf("第 %d 条 CSV 记录的合集标记无效", row)
 				}
 				update.hasMarks = true

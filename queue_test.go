@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -8,6 +9,31 @@ import (
 	"testing"
 	"time"
 )
+
+func TestMigrateGameInterests(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE game_interests (game TEXT PRIMARY KEY, interest TEXT NOT NULL CHECK(interest IN ('like','dislike','owned')));
+		INSERT INTO game_interests VALUES ('Old game', 'owned')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateGameInterests(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO game_interests VALUES ('New game', 'normal')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateGameInterests(db); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM game_interests WHERE (game,interest) IN (('Old game','owned'),('New game','normal'))").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("interests after reopening: count=%d err=%v", count, err)
+	}
+}
 
 func TestSyncQueuePausesInFlightPageAndResumesIt(t *testing.T) {
 	requests := make(chan string, 8)

@@ -65,10 +65,35 @@ func openSyncQueue(c *catalog, bili bilibiliClient) (*syncQueue, error) {
 	return q, nil
 }
 
+func migrateGameInterests(db *sql.DB) error {
+	const createTable = `CREATE TABLE IF NOT EXISTS game_interests (
+		game TEXT PRIMARY KEY, interest TEXT NOT NULL CHECK(interest IN ('like','normal','dislike','owned'))
+	)`
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(createTable); err != nil {
+		return err
+	}
+	var supportsNormal bool
+	if err := tx.QueryRow("SELECT instr(sql, ?) > 0 FROM sqlite_master WHERE type='table' AND name='game_interests'", "'normal'").Scan(&supportsNormal); err != nil {
+		return err
+	}
+	if !supportsNormal {
+		if _, err := tx.Exec(`ALTER TABLE game_interests RENAME TO old_game_interests;` + createTable + `;
+			INSERT INTO game_interests(game,interest) SELECT game,interest FROM old_game_interests;
+			DROP TABLE old_game_interests;`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (q *syncQueue) restore() error {
 	if _, err := q.db.Exec(`
 		CREATE TABLE IF NOT EXISTS video_notes (uid TEXT NOT NULL, bvid TEXT NOT NULL, note TEXT NOT NULL, PRIMARY KEY(uid,bvid));
-		CREATE TABLE IF NOT EXISTS game_interests (game TEXT PRIMARY KEY, interest TEXT NOT NULL CHECK(interest IN ('like','dislike','owned')));
         CREATE TABLE IF NOT EXISTS watched_videos (uid TEXT NOT NULL, bvid TEXT NOT NULL, PRIMARY KEY(uid,bvid));
         CREATE TABLE IF NOT EXISTS sync_queue_settings (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -94,6 +119,9 @@ func (q *syncQueue) restore() error {
 			PRIMARY KEY (uid, bvid)
 		);
 	`); err != nil {
+		return err
+	}
+	if err := migrateGameInterests(q.db); err != nil {
 		return err
 	}
 	var hasPlatformKeys bool

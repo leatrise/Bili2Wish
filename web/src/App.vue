@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { interestIcons } from './interestIcons'
 import { libraryItemURL, listingURL, videoDetailURL } from './videoLinks'
 
 const creators = ref([])
@@ -544,7 +545,7 @@ onUnmounted(() => {
           <option value="" disabled selected>标记为</option>
           <option value="watched">已观看</option>
           <option value="unwatched">未观看</option>
-          <optgroup label="游戏兴趣度"><option value="like">喜欢</option><option value="dislike">不感兴趣</option><option value="owned">已拥有</option><option value="clear">清除兴趣度</option></optgroup>
+          <optgroup label="游戏兴趣度"><option v-for="(icon, value) in interestIcons" :key="value" :value="value">{{ icon.label }}</option><option value="clear">清除兴趣度</option></optgroup>
         </select>
         <button v-if="mergeSelection.length > 1" class="primary" :disabled="selectingAll" @click="openMerge(true)">编组（{{ mergeSelection.length }}）</button>
         <button v-if="mergeSelection.length" class="secondary" :disabled="selectingAll" @click="openMerge()">合并到已有视频</button>

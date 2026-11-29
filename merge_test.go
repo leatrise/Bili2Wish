@@ -81,7 +81,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		listing.Items[0].CollectionID != id || listing.Items[0].CollectionTitle != "修改后的合集" {
 		t.Fatalf("merged state is missing from listing: %s", body)
 	}
-	body = request(a, "PUT", "/api/videos/interest", `{"videos":[{"uid":"123","bvid":"BVtwo"}],"interest":"owned"}`, 200)
+	body = request(a, "PUT", "/api/videos/interest", `{"videos":[{"uid":"123","bvid":"BVtwo"}],"interest":"normal"}`, 200)
 	if !strings.Contains(body, `"watched":true`) {
 		t.Fatalf("interest update did not return the new viewing status: %s", body)
 	}
@@ -90,7 +90,7 @@ func TestMergeVideosAndRoundTripCSV(t *testing.T) {
 		for _, path := range []string{collectionURL, "/api/creators/123/videos/BVone", "/api/creators/456/videos/BVmain"} {
 			var marks collectionMarks
 			body := request(a, "GET", path, "", 200)
-			if err := json.Unmarshal([]byte(body), &marks); err != nil || !marks.Watched || marks.Interest != "owned" {
+			if err := json.Unmarshal([]byte(body), &marks); err != nil || !marks.Watched || marks.Interest != "normal" {
 				t.Fatalf("missing shared marks on %s: %s", path, body)
 			}
 		}

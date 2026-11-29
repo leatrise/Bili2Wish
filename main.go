@@ -369,6 +369,14 @@ func (a app) setWatched(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"watched": *input.Watched})
 }
 
+func validInterest(value string) bool {
+	switch value {
+	case "", "like", "normal", "dislike", "owned":
+		return true
+	}
+	return false
+}
+
 func (a app) setGameInterest(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		CollectionID int64
@@ -379,9 +387,7 @@ func (a app) setGameInterest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请选择视频和兴趣度")
 		return
 	}
-	switch *input.Interest {
-	case "", "like", "dislike", "owned":
-	default:
+	if !validInterest(*input.Interest) {
 		writeError(w, 400, "无效的兴趣度")
 		return
 	}
