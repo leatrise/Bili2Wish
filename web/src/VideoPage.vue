@@ -125,9 +125,12 @@ async function identifyGame() {
         <section class="game-section" aria-labelledby="video-game">
           <div class="game-heading">
             <h2 id="video-game">相关游戏</h2>
-            <button v-if="video.aiConfigured" class="secondary" :disabled="identifying || searching" @click="identifyGame">
-              {{ identifying ? '正在识别…' : video.gameMatch ? '重新识别' : '识别游戏' }}
-            </button>
+            <div v-if="video.aiConfigured" class="game-actions">
+              <button class="secondary" :disabled="identifying || searching" @click="identifyGame">
+                {{ identifying ? '正在识别…' : video.gameMatch ? '重新识别' : '识别游戏' }}
+              </button>
+              <button class="secondary" :disabled="!video.gameMatch?.game || searching || identifying" :title="video.gameMatch?.game ? undefined : '请先识别游戏'" @click="searchStores">{{ searching ? 'AI 正在查询商店…' : '查询商店' }}</button>
+            </div>
           </div>
           <p v-if="identificationError" class="notice error" role="alert">{{ identificationError }}</p>
           <template v-if="video.gameMatch?.game">
@@ -136,7 +139,6 @@ async function identifyGame() {
               <a v-for="platform in platformLinks" :key="platform.name" class="secondary detail-link" :href="platform.url" target="_blank" rel="noopener noreferrer">{{ platform.name }} ↗</a>
             </nav>
             <p v-else class="muted">暂无商品链接</p>
-            <button v-if="video.aiConfigured" class="secondary store-search" :disabled="searching || identifying" @click="searchStores">{{ searching ? 'AI 正在查询商店…' : '查询商店' }}</button>
             <p v-if="searchStatus" class="muted" role="status">{{ searchStatus }}</p>
           </template>
           <p v-else-if="video.gameMatch" class="muted">无法仅凭标题判断游戏。</p>
@@ -169,7 +171,7 @@ async function identifyGame() {
 .game-heading h2 { font-size: 18px; }
 .game-name { font-weight: 650; overflow-wrap: anywhere; }
 .platform-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.store-search { margin-top: 10px; }
+.game-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 760px) {
   .detail-layout { grid-template-columns: minmax(0, 1fr); }
 }
