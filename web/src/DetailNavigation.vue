@@ -54,3 +54,7 @@ watchEffect(async (onCleanup) => {
     <a class="secondary" :href="homeURL">返回视频库</a>
   </nav>
 </template>
+
+<style scoped>
+.topbar-controls a.secondary { text-decoration: none; }
+</style>
