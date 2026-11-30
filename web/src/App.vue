@@ -79,12 +79,6 @@ const openedCollection = ref(null)
 const collectionError = ref('')
 let collectionRequest
 
-const dialog = ref(null)
-const selected = ref(null)
-const result = ref(null)
-const analysisError = ref('')
-const analyzing = ref(false)
-let analysisRequest
 let currentPage = 1
 let listRequest
 let selectAllRequest
@@ -431,41 +425,6 @@ function filterVideos() {
   navigatePage(1)
 }
 
-function openAnalysis(item) {
-  selected.value = { ...item, uid: item.uid || uid.value }
-  result.value = null
-  analysisError.value = ''
-  dialog.value.showModal()
-}
-
-function closeAnalysis() {
-  analysisRequest?.abort()
-  analyzing.value = false
-  selected.value = null
-}
-
-async function analyze() {
-  if (!selected.value || analyzing.value) return
-  const controller = new AbortController()
-  analysisRequest = controller
-  analyzing.value = true
-  result.value = null
-  analysisError.value = ''
-  try {
-    const data = await request('/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid: selected.value.uid, bvid: selected.value.bvid }),
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(100000)]),
-    })
-    if (!controller.signal.aborted) result.value = data
-  } catch (error) {
-    if (!controller.signal.aborted) analysisError.value = error.message
-  } finally {
-    if (analysisRequest === controller) analyzing.value = false
-  }
-}
-
 onMounted(() => {
   window.addEventListener('popstate', restoreLocation)
   refreshCreators()
@@ -478,7 +437,6 @@ onUnmounted(() => {
   listRequest?.abort()
   selectAllRequest?.abort()
   collectionRequest?.abort()
-  analysisRequest?.abort()
 })
 </script>
 
@@ -611,7 +569,11 @@ onUnmounted(() => {
               <div class="card-footer">
                 <label v-if="multiSelect" class="muted" @click.stop><input v-model="mergeSelection" type="checkbox" :value="selectionKey(item)" :aria-label="`选择 ${item.collectionTitle || item.title}`" /> 选择</label>
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
-                <button class="text-button" @click.stop="openAnalysis(item)">识别游戏</button>
+                <span v-if="interestIcons[item.interest]" class="interest-icon" :data-interest="item.interest" role="img" :aria-label="`游戏兴趣度：${interestIcons[item.interest].label}`" :title="interestIcons[item.interest].label">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path :d="interestIcons[item.interest].path" />
+                  </svg>
+                </span>
               </div>
             </div>
             <span class="card-selection-badge" aria-hidden="true"></span>
@@ -708,23 +670,6 @@ onUnmounted(() => {
       </ul>
       <p v-else class="muted" role="status">正在加载合集…</p>
       <p v-if="mainChangeError" class="notice error" role="alert">{{ mainChangeError }}</p>
-    </div>
-  </dialog>
-
-  <dialog ref="dialog" aria-labelledby="analysis-title" @close="closeAnalysis">
-    <div v-if="selected" class="dialog-body">
-      <div class="dialog-heading">
-        <h2 id="analysis-title">识别游戏</h2>
-        <form method="dialog"><button class="secondary" aria-label="关闭游戏识别窗口">关闭</button></form>
-      </div>
-      <p class="analysis-title">{{ selected.title }}</p>
-      <p v-if="!aiConfigured" class="notice">请在后端配置 <code>AI_BASE_URL</code> 和 <code>AI_MODEL</code>，再重启服务。</p>
-      <button class="primary" :disabled="!aiConfigured || analyzing" @click="analyze">{{ analyzing ? '正在识别…' : '开始识别' }}</button>
-      <p v-if="analysisError" class="notice error" role="alert">{{ analysisError }}</p>
-      <section v-if="result" class="analysis-result" aria-live="polite">
-        <h3>识别结果 <small>{{ result.model }}</small></h3>
-        <p>{{ result.game ?? '无法仅凭标题判断' }}</p>
-      </section>
     </div>
   </dialog>
 </template>

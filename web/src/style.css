@@ -147,7 +147,10 @@ progress { accent-color: var(--blue); }
 .video-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-height: 3em; font-size: 15px; font-weight: 650; line-height: 1.5; text-decoration: none; }
 .video-title:hover { color: var(--blue); }
 .card-footer, .dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.card-footer .text-button { margin-left: auto; }
+.interest-icon { margin-left: auto; display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: #e0e5e9; color: #465461; }
+.interest-icon svg { width: 18px; height: 18px; }
+.interest-icon[data-interest="like"] { background: #f8e5ec; color: #a52b56; }
+.interest-icon[data-interest="owned"] { background: #dff0e8; color: #176646; }
 .pagination { display: flex; justify-content: center; align-items: center; gap: 13px; margin-top: 22px; font-size: 14px; }
 dialog { width: min(620px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 0; border: 1px solid var(--line); border-radius: 15px; color: var(--ink); }
 dialog::backdrop { background: #142a40a0; }
