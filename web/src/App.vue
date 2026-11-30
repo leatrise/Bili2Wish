@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { interestIcons } from './interestIcons'
+import CardInterest from './CardInterest.vue'
 import { libraryItemURL, listingURL, videoDetailURL } from './videoLinks'
 
 const creators = ref([])
@@ -95,6 +96,16 @@ const listedDetailURL = (item) => listingURL(libraryItemURL(item), {
 })
 const selectionKey = (item) => `${item.uid || uid.value}:${item.bvid}`
 const decodeSelection = (key) => ({ uid: key.slice(0, key.indexOf(':')), bvid: key.slice(key.indexOf(':') + 1) })
+
+async function saveCardInterest(item, interest) {
+  const target = item.collectionId ? { collectionId: item.collectionId } : { videos: [{ uid: item.uid || uid.value, bvid: item.bvid }] }
+  await request('/videos/interest', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...target, interest }),
+  })
+  await loadVideos(currentPage)
+}
 
 async function request(path, options = {}) {
   const response = await fetch(`/api${path}`, { signal: AbortSignal.timeout(10000), ...options })
@@ -569,11 +580,7 @@ onUnmounted(() => {
               <div class="card-footer">
                 <label v-if="multiSelect" class="muted" @click.stop><input v-model="mergeSelection" type="checkbox" :value="selectionKey(item)" :aria-label="`选择 ${item.collectionTitle || item.title}`" /> 选择</label>
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
-                <span v-if="interestIcons[item.interest]" class="interest-icon" :data-interest="item.interest" role="img" :aria-label="`游戏兴趣度：${interestIcons[item.interest].label}`" :title="interestIcons[item.interest].label">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path :d="interestIcons[item.interest].path" />
-                  </svg>
-                </span>
+                <CardInterest v-if="interestIcons[item.interest]" :interest="item.interest" :save="value => saveCardInterest(item, value)" />
               </div>
             </div>
             <span class="card-selection-badge" aria-hidden="true"></span>
