@@ -49,9 +49,9 @@ async function choose(value) {
     @focusout="!root.contains($event.relatedTarget) && (open = false)"
     @keydown.esc.stop.prevent="close">
     <button ref="trigger" type="button" class="interest-icon" :data-interest="interest"
-      :aria-label="`更改兴趣度，当前为${interestIcons[interest].label}`" :aria-expanded="open"
+      :aria-label="interestIcons[interest] ? `更改兴趣度，当前为${interestIcons[interest].label}` : '设置兴趣度'" :aria-expanded="open"
       @click="open = true" @keydown.down.prevent="open = true">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="interestIcons[interest].path" /></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="interestIcons[interest]?.path || 'M12 5v14M5 12h14'" /></svg>
     </button>
     <Transition name="interest-rise">
       <div v-if="open" class="interest-popover" role="group" aria-label="选择兴趣度">
@@ -70,6 +70,11 @@ async function choose(value) {
 
 <style scoped>
 .card-interest { position: relative; margin-left: auto; }
+.interest-on-demand { opacity: 0; pointer-events: none; }
+.interest-on-demand:focus-within { opacity: 1; pointer-events: auto; }
+@media (hover: hover) {
+  .card:hover .interest-on-demand { opacity: 1; pointer-events: auto; }
+}
 .interest-icon { border: 0; padding: 0; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .interest-popover { position: absolute; z-index: 2; right: 0; bottom: 100%; padding-bottom: 4px; }

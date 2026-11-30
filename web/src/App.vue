@@ -270,9 +270,21 @@ function toggleMultiSelect() {
   multiSelect.value = !multiSelect.value
 }
 
-function toggleCardSelection(item) {
-  if (!multiSelect.value) return
+const revealedInterest = ref('')
+
+function dismissTouchInterest(event) {
+  if (!event.target.closest('.card-interest')) revealedInterest.value = ''
+}
+
+function handleCardClick(event, item) {
   const key = selectionKey(item)
+  if (!multiSelect.value) {
+    if (!item.watched && !event.target.closest('a, button, input, label') &&
+        (event.pointerType === 'touch' || window.matchMedia('(hover: none)').matches)) {
+      revealedInterest.value = key
+    }
+    return
+  }
   mergeSelection.value = selectedIDs.value.has(key)
     ? mergeSelection.value.filter((id) => id !== key)
     : [...mergeSelection.value, key]
@@ -437,12 +449,14 @@ function filterVideos() {
 }
 
 onMounted(() => {
+  document.addEventListener('pointerdown', dismissTouchInterest)
   window.addEventListener('popstate', restoreLocation)
   refreshCreators()
   pollTimer = window.setInterval(refreshCreators, 2500)
 })
 
 onUnmounted(() => {
+  document.removeEventListener('pointerdown', dismissTouchInterest)
   window.removeEventListener('popstate', restoreLocation)
   window.clearInterval(pollTimer)
   listRequest?.abort()
@@ -560,7 +574,7 @@ onUnmounted(() => {
           <p v-if="!creator.syncedAt && creator.status === 'idle'">同步后，即可选取视频，根据标题识别游戏。</p>
         </div>
         <div v-else class="grid" :class="{ 'grid-selecting': multiSelect }" :aria-busy="listLoading">
-          <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }" @click="toggleCardSelection(item)">
+          <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }" @click="handleCardClick($event, item)">
             <a class="cover" :href="multiSelect ? undefined : listedDetailURL(item)" :aria-label="multiSelect ? undefined : item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `查看 ${item.title}`">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
@@ -580,7 +594,9 @@ onUnmounted(() => {
               <div class="card-footer">
                 <label v-if="multiSelect" class="muted" @click.stop><input v-model="mergeSelection" type="checkbox" :value="selectionKey(item)" :aria-label="`选择 ${item.collectionTitle || item.title}`" /> 选择</label>
                 <time v-if="item.created">{{ date.format(new Date(item.created * 1000)) }}</time>
-                <CardInterest v-if="interestIcons[item.interest]" :interest="item.interest" :save="value => saveCardInterest(item, value)" />
+                <CardInterest v-if="!item.watched || interestIcons[item.interest]" :interest="item.interest || ''"
+                  :class="{ 'interest-on-demand': !item.watched && revealedInterest !== selectionKey(item) }"
+                  :save="value => saveCardInterest(item, value)" />
               </div>
             </div>
             <span class="card-selection-badge" aria-hidden="true"></span>
