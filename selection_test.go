@@ -35,11 +35,30 @@ func TestSearchShowsCollectionOnceWithMainVideo(t *testing.T) {
 	main := &creator{UID: "456", videos: []video{{BVID: "BVmain", Title: "Main footage", Cover: "main-cover"}}}
 	mainKey := videoKey{"456", "BVmain"}
 	c := &catalog{
+		dir:   t.TempDir(),
 		byUID: map[string]*creator{"123": source, "456": main}, creators: []*creator{source, main},
-		links:       map[videoKey]videoKey{{"123", "BVmember1"}: mainKey, {"123", "BVmember2"}: mainKey},
-		collections: map[videoKey]int64{mainKey: 9}, collectionTitles: map[int64]string{9: "Game series"},
 	}
-	handler := (app{catalog: c}).handler(t.TempDir())
+	q, err := openSyncQueue(c, bilibiliClient{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.db.Close() })
+	if _, err := q.db.Exec(`
+		INSERT INTO video_collections(id, main_uid, main_bvid, title, watched, interest)
+		VALUES (9, '456', 'BVmain', 'Game series', 1, 'owned');
+		INSERT INTO video_collection_members(uid, bvid, collection_id)
+		VALUES ('123', 'BVmember1', 9), ('123', 'BVmember2', 9);
+		INSERT INTO watched_videos(uid, bvid) VALUES ('123', 'BVother');
+		INSERT INTO game_interests(game, interest) VALUES ('Game', 'like');
+		INSERT INTO video_game_matches(uid, bvid, title, game, search_title, model)
+		VALUES ('123', 'BVother', 'Episode standalone', 'Game', 'Game', '');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.loadLinks(q.db); err != nil {
+		t.Fatal(err)
+	}
+	handler := (app{catalog: c, queue: q}).handler(c.dir)
 	request := func(path string, output any) {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -53,7 +72,7 @@ func TestSearchShowsCollectionOnceWithMainVideo(t *testing.T) {
 		count int
 	}{{"Episode", 2}, {"Game+series", 1}, {"Main+footage", 1}} {
 		var results struct {
-			Items []videoRow
+			Items []videoListItem
 			Count int
 		}
 		request("videos?q="+tc.query, &results)
@@ -64,6 +83,9 @@ func TestSearchShowsCollectionOnceWithMainVideo(t *testing.T) {
 		if row.BVID != mainKey.BVID || row.UID != mainKey.UID || row.Cover != "main-cover" || row.CollectionSize != 3 || row.CollectionTitle != "Game series" {
 			t.Fatalf("incorrect collection representative: %+v", row)
 		}
+		if !row.Watched || row.Interest != "owned" {
+			t.Fatalf("incorrect collection marks: %+v", row)
+		}
 	}
 	var keys []videoKey
 	request("video-ids?q=Episode&keys=1", &keys)
@@ -71,12 +93,22 @@ func TestSearchShowsCollectionOnceWithMainVideo(t *testing.T) {
 		t.Fatalf("bulk selection does not match collapsed results: %+v", keys)
 	}
 	var browse struct {
-		Items []videoRow
+		Items []videoListItem
 		Count int
 	}
 	request("videos?grouped=1", &browse)
 	if browse.Count != 2 || len(browse.Items) != 2 || browse.Items[0].CollectionSize != 3 || browse.Items[0].BVID != mainKey.BVID {
 		t.Fatalf("default grouped browse did not show the collection: %+v", browse)
+	}
+	if row := browse.Items[1]; !row.Watched || row.Interest != "like" {
+		t.Fatalf("incorrect standalone marks: %+v", row)
+	}
+	if _, err := q.db.Exec("UPDATE video_game_matches SET title='Old title' WHERE bvid='BVother'"); err != nil {
+		t.Fatal(err)
+	}
+	request("videos?grouped=1", &browse)
+	if row := browse.Items[1]; !row.Watched || row.Interest != "" {
+		t.Fatalf("obsolete game match still supplies interest: %+v", row)
 	}
 }
 

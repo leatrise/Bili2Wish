@@ -109,6 +109,11 @@ progress { accent-color: var(--blue); }
 .search input { width: min(100%, 355px); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 237px), 1fr)); gap: 16px; }
 .card { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: white; }
+.card-watched { background: #f0f2f4; }
+.card-watched .cover { filter: grayscale(.85); }
+.card-watched .cover img { opacity: .75; }
+.card-watched .video-title:not(:hover) { color: var(--muted); }
+.card-watched-label { position: absolute; top: 8px; left: 8px; padding: 3px 6px; border-radius: 4px; background: #303944ed; color: white; font-size: 12px; }
 .grid-selecting .card { cursor: pointer; }
 .card-selected { position: relative; border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 .card-selection-badge { display: none; }

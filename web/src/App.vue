@@ -60,6 +60,7 @@ async function markSelected(value) {
       const { watched } = await request('/videos/interest', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({videos, interest:value === 'clear' ? '' : value})})
       watchMessage.value = watched ? '已更新兴趣度，并将所选视频及所属合集标记为已观看' : '已清除所选项目的兴趣度'
     }
+    await loadVideos(currentPage)
   } catch (err) { selectionError.value = err.message }
   finally { savingWatched.value = false }
 }
@@ -448,9 +449,14 @@ function filterVideos() {
   navigatePage(1)
 }
 
+function refreshRestoredPage(event) {
+  if (event.persisted && uid.value) loadVideos(currentPage)
+}
+
 onMounted(() => {
   document.addEventListener('pointerdown', dismissTouchInterest)
   window.addEventListener('popstate', restoreLocation)
+  window.addEventListener('pageshow', refreshRestoredPage)
   refreshCreators()
   pollTimer = window.setInterval(refreshCreators, 2500)
 })
@@ -458,6 +464,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('pointerdown', dismissTouchInterest)
   window.removeEventListener('popstate', restoreLocation)
+  window.removeEventListener('pageshow', refreshRestoredPage)
   window.clearInterval(pollTimer)
   listRequest?.abort()
   selectAllRequest?.abort()
@@ -574,10 +581,11 @@ onUnmounted(() => {
           <p v-if="!creator.syncedAt && creator.status === 'idle'">同步后，即可选取视频，根据标题识别游戏。</p>
         </div>
         <div v-else class="grid" :class="{ 'grid-selecting': multiSelect }" :aria-busy="listLoading">
-          <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)) }" @click="handleCardClick($event, item)">
-            <a class="cover" :href="multiSelect ? undefined : listedDetailURL(item)" :aria-label="multiSelect ? undefined : item.collectionSize ? `查看合集 ${item.collectionTitle || item.title}` : `查看 ${item.title}`">
+          <article v-for="item in listing.items" :key="selectionKey(item)" class="card" :class="{ 'card-selected': multiSelect && selectedIDs.has(selectionKey(item)), 'card-watched': item.watched }" @click="handleCardClick($event, item)">
+            <a class="cover" :href="multiSelect ? undefined : listedDetailURL(item)" :aria-label="multiSelect ? undefined : `查看 ${item.collectionSize ? '合集 ' + (item.collectionTitle || item.title) : item.title}${item.watched ? '，已观看' : ''}`">
               <span aria-hidden="true">▶</span>
               <img v-if="item.pic" :src="item.pic" alt="" loading="lazy" referrerpolicy="no-referrer" @error="$event.target.hidden = true" />
+              <span v-if="item.watched" class="card-watched-label">已观看</span>
               <small v-if="item.collectionSize">合集 · {{ item.collectionSize }} 个视频</small>
               <small v-else-if="item.length">{{ item.length }}</small>
             </a>

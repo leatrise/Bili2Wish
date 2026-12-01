@@ -532,6 +532,47 @@ func (a app) videoNeighbors(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+type videoListItem struct {
+	videoRow
+	Watched  bool   `json:"watched"`
+	Interest string `json:"interest"`
+}
+
+func (a app) videoListItems(ctx context.Context, videos []videoRow) ([]videoListItem, error) {
+	items := make([]videoListItem, len(videos))
+	if len(items) == 0 {
+		return items, nil
+	}
+	args := make([]any, 0, 5*len(videos))
+	for i, row := range videos {
+		items[i].videoRow = row
+		args = append(args, i, row.UID, row.BVID, row.Title, row.CollectionID)
+	}
+	values := "(?, ?, ?, ?, ?)" + strings.Repeat(", (?, ?, ?, ?, ?)", len(items)-1)
+	rows, err := a.queue.db.QueryContext(ctx, `
+		WITH page(position, uid, bvid, title, collection_id) AS (VALUES `+values+`)
+		SELECT p.position, COALESCE(c.watched, w.bvid IS NOT NULL),
+			COALESCE(c.interest, i.interest, '')
+		FROM page p
+		LEFT JOIN video_collections c ON c.id = p.collection_id
+		LEFT JOIN watched_videos w ON p.collection_id = 0 AND w.uid = p.uid AND w.bvid = p.bvid
+		LEFT JOIN video_game_matches m ON p.collection_id = 0 AND m.uid = p.uid AND m.bvid = p.bvid AND m.title = p.title
+		LEFT JOIN game_interests i ON i.game = m.game`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var position int
+		var marks collectionMarks
+		if err := rows.Scan(&position, &marks.Watched, &marks.Interest); err != nil {
+			return nil, err
+		}
+		items[position].Watched, items[position].Interest = marks.Watched, marks.Interest
+	}
+	return items, rows.Err()
+}
+
 func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 	videos, ok := a.filteredVideos(w, r, false)
 	if !ok {
@@ -549,12 +590,17 @@ func (a app) listVideos(w http.ResponseWriter, r *http.Request) {
 	pages := max(1, (len(videos)+videoPageSize-1)/videoPageSize)
 	page = min(page, pages)
 	start := (page - 1) * videoPageSize
-	items := videos[start:min(start+videoPageSize, len(videos))]
+	items, err := a.videoListItems(r.Context(), videos[start:min(start+videoPageSize, len(videos))])
+	if err != nil {
+		log.Printf("read video list marks: %v", err)
+		writeError(w, http.StatusInternalServerError, "无法读取视频列表的标记状态")
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Items []videoRow `json:"items"`
-		Page  int        `json:"page"`
-		Pages int        `json:"pages"`
-		Count int        `json:"count"`
+		Items []videoListItem `json:"items"`
+		Page  int             `json:"page"`
+		Pages int             `json:"pages"`
+		Count int             `json:"count"`
 	}{items, page, pages, len(videos)})
 }
 
