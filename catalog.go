@@ -123,18 +123,26 @@ func (c *catalog) restoreAddedCreators(db *sql.DB) error {
 func (c *catalog) addCreator(db *sql.DB, uid, label string) (creator, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.byUID[uid] != nil {
-		return creator{}, errCreatorExists
-	}
-	entry, err := c.loadCreator(uid, label)
+	entry, err := c.addCreatorLocked(db, uid, label)
 	if err != nil {
 		return creator{}, err
 	}
+	return *entry, nil
+}
+
+func (c *catalog) addCreatorLocked(db *sql.DB, uid, label string) (*creator, error) {
+	if c.byUID[uid] != nil {
+		return nil, errCreatorExists
+	}
+	entry, err := c.loadCreator(uid, label)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := db.Exec("INSERT INTO added_creators (uid, label) VALUES (?, ?)", uid, label); err != nil {
-		return creator{}, err
+		return nil, err
 	}
 	c.registerCreator(entry)
-	return *entry, nil
+	return entry, nil
 }
 
 func (c *catalog) restoreCreatorNames(db *sql.DB) error {

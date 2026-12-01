@@ -148,7 +148,7 @@ func TestImportCreatorVideosCSV(t *testing.T) {
 
 func TestImportVideosCSV(t *testing.T) {
 	dir := t.TempDir()
-	c, err := openCatalog(dir, "123,456")
+	c, err := openCatalog(dir, "123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,21 +192,21 @@ func TestImportVideosCSV(t *testing.T) {
 			t.Fatalf("unexpected import response: %d %s", response.Code, response.Body.String())
 		}
 	}
-	reopened, err := openCatalog(dir, "123,456")
+	reopened, err := openCatalog(dir, "123")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if items, _ := reopened.videos("123"); !reflect.DeepEqual(items, []video{addition, updated, retained}) {
 		t.Fatalf("unexpected persisted videos for creator 123: %+v", items)
 	}
-	if items, _ := reopened.videos("456"); !reflect.DeepEqual(items, []video{updated}) {
-		t.Fatalf("unexpected persisted videos for creator 456: %+v", items)
-	}
 	reopenedQueue, err := openSyncQueue(reopened, bilibiliClient{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopenedQueue.db.Close()
+	if items, _ := reopened.videos("456"); !reflect.DeepEqual(items, []video{updated}) {
+		t.Fatalf("unexpected persisted videos for imported creator 456: %+v", items)
+	}
 	destination := app{catalog: reopened, queue: reopenedQueue}
 	if actual, err := destination.videoGameMatch(videoKey{"123", updated.BVID}, updated.Title); err != nil || !reflect.DeepEqual(actual, known) {
 		t.Fatalf("saved platform parameters were not restored verbatim: %+v (%v)", actual, err)

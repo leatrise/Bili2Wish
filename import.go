@@ -49,8 +49,7 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 	for uid := range groups {
 		entry := c.byUID[uid]
 		if entry == nil {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("请先配置 UP 主 UID %s", uid))
-			return
+			continue
 		}
 		if entry.Status == "running" || entry.Status == "paused" || entry.Status == "queued" {
 			writeError(w, http.StatusConflict, fmt.Sprintf("UID %s 有未完成的同步任务，请在同步结束后导入", uid))
@@ -63,10 +62,16 @@ func (a app) importVideos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	imported := 0
-	for _, entry := range c.creators {
-		items := groups[entry.UID]
-		if len(items) == 0 {
-			continue
+	for _, uid := range slices.Sorted(maps.Keys(groups)) {
+		items := groups[uid]
+		entry := c.byUID[uid]
+		if entry == nil {
+			entry, err = c.addCreatorLocked(a.queue.db, uid, "")
+			if err != nil {
+				log.Printf("import creator %s: %v", uid, err)
+				writeError(w, http.StatusInternalServerError, fmt.Sprintf("已导入 %d 条，添加 UP 主 UID %s 失败", imported, uid))
+				return
+			}
 		}
 		merged := make(map[string]video, len(entry.videos)+len(items))
 		for _, item := range entry.videos {
@@ -250,7 +255,7 @@ func readVideoCSV(body io.Reader, creatorUID string, readGroups bool) (*videoCSV
 			continue
 		}
 		created, err := strconv.ParseInt(cells[7], 10, 64)
-		if uid == "" || bvid == "" || err != nil || slices.ContainsFunc(cells, func(value string) bool { return !utf8.ValidString(value) }) {
+		if !validCreatorUID(uid) || bvid == "" || err != nil || slices.ContainsFunc(cells, func(value string) bool { return !utf8.ValidString(value) }) {
 			return nil, fmt.Errorf("第 %d 条 CSV 记录的 UID、BV 号、时间戳或文本编码无效", row)
 		}
 		if groups[uid] == nil {
